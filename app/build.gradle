@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application' version '8.9.2'
+}
+
+def releaseSigning = ['FITTEE_SIGNING_STORE', 'FITTEE_SIGNING_STORE_PASSWORD',
+                      'FITTEE_SIGNING_ALIAS', 'FITTEE_SIGNING_KEY_PASSWORD'].collect { System.getenv(it) }
+if (releaseSigning.any() && !releaseSigning.every()) {
+    throw new GradleException('Supply all four FITTEE_SIGNING_* environment variables.')
+}
+
+android {
+    namespace 'com.fittee.app'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.fittee.app'
+        minSdk 30
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+        testInstrumentationRunner 'com.fittee.app.DeviceChecks'
+    }
+    signingConfigs {
+        if (releaseSigning.every()) {
+            production {
+                storeFile file(releaseSigning[0])
+                storePassword releaseSigning[1]
+                keyAlias releaseSigning[2]
+                keyPassword releaseSigning[3]
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (releaseSigning.every()) signingConfig signingConfigs.production
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250107'
+}

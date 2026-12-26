@@ -1,0 +1,342 @@
+package com.fittee.app;
+
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.os.Bundle;
+import android.provider.MediaStore;
+import android.text.InputType;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.List;
+import java.util.UUID;
+
+final class FoodPage {
+    static final int CAMERA_REQUEST = 31;
+    private static final int NUMBER = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
+    private final MainActivity app;
+    private final Ui ui;
+    private final FoodCatalog catalog;
+    final Vision.Vault vault;
+    private String query;
+    private String group;
+    private String candidate;
+    private String pendingPhoto;
+    private boolean visionBusy;
+    private List<String> pendingCandidates = List.of();
+
+    FoodPage(MainActivity app, Ui ui, Bundle state) throws IOException {
+        this.app = app;
+        this.ui = ui;
+        catalog = new FoodCatalog(app.getAssets().open("foods.tsv"));
+        vault = new Vision.Vault(app.getNoBackupFilesDir());
+        query = state == null ? "" : state.getString("foodQuery", "");
+        group = state == null ? null : state.getString("foodGroup");
+        candidate = state == null ? null : state.getString("candidate");
+        pendingPhoto = state == null ? null : state.getString("cameraPending");
+        File directory = new File(app.getCacheDir(), AppFiles.PHOTO);
+        File[] stale = directory.listFiles(file -> !file.getName().equals(pendingPhoto)
+                && file.isFile() && file.lastModified() < System.currentTimeMillis() - 3_600_000);
+        if (stale != null) for (File file : stale) file.delete();
+    }
+
+    void saveState(Bundle state) {
+        state.putString("foodQuery", query);
+        state.putString("foodGroup", group);
+        state.putString("candidate", candidate);
+        state.putString("cameraPending", pendingPhoto);
+    }
+
+    void show() {
+        app.screen("food", "食物热量", "按份量或克数估算", null, body -> {
+            LinearLayout actions = ui.row();
+            actions.addView(ui.button(visionBusy ? "正在识别照片…" : "拍照识食物", true, this::startCamera),
+                    new LinearLayout.LayoutParams(0, -2, 1));
+            ui.gap(actions, 8);
+            actions.addView(ui.button("数据来源", false, this::source));
+            body.addView(actions);
+            if (!pendingCandidates.isEmpty()) {
+                ui.gap(body, 7);
+                body.addView(ui.button("选择识别结果", false, this::chooseCandidate));
+            }
+            if (candidate != null) {
+                ui.gap(body, 8);
+                LinearLayout match = ui.card();
+                match.addView(ui.text("识别候选 · " + candidate, 16, Ui.INK, true));
+                ui.note(match, "未找到对应条目。请搜索相似食物并选择参考。");
+                match.addView(ui.chip("清除候选", false, () -> { candidate = null; query = ""; show(); }));
+                ui.addCard(body, match);
+            }
+            ui.gap(body, 9);
+            EditText search = ui.field("搜索食物，例如米饭、鸡蛋、可乐", query,
+                    InputType.TYPE_CLASS_TEXT, 60);
+            body.addView(search);
+            ui.gap(body, 5);
+            HorizontalScrollView filters = new HorizontalScrollView(app);
+            filters.setHorizontalScrollBarEnabled(false);
+            LinearLayout categories = ui.row();
+            categories.addView(ui.chip("全部", group == null, () -> setGroup(null)));
+            for (String value : catalog.groups()) {
+                ui.gap(categories, 6);
+                categories.addView(ui.chip(value, value.equals(group), () -> setGroup(value)));
+            }
+            filters.addView(categories);
+            body.addView(filters);
+            ui.gap(body, 7);
+            LinearLayout results = ui.column();
+            body.addView(results);
+            ui.watch(search, value -> {
+                query = value;
+                showResults(results);
+            });
+            showResults(results);
+        });
+    }
+
+    private void setGroup(String newGroup) {
+        app.hideKeyboard();
+        group = newGroup;
+        show();
+    }
+
+    private void showResults(LinearLayout target) {
+        target.removeAllViews();
+        var results = catalog.search(query, group);
+        if (results.isEmpty()) ui.note(target, "没有找到食物。试试简称，或切换到全部分类。");
+        for (FoodCatalog.Food food : results) {
+            LinearLayout card = ui.card();
+            LinearLayout row = ui.row();
+            row.addView(ui.text(food.name(), 16, Ui.INK, true), new LinearLayout.LayoutParams(0, -2, 1));
+            row.addView(ui.text(food.kcalPer100() + " kcal / 100 g", 13, Ui.FOREST, true));
+            card.addView(row);
+            ui.note(card, "1" + food.portion() + " ≈ " + Ui.number(food.grams()) + " g");
+            ui.click(card, Ui.SURFACE, 16, Ui.LINE, () -> {
+                app.hideKeyboard();
+                detail(food, candidate);
+            });
+            ui.addCard(target, card);
+        }
+    }
+
+    private void detail(FoodCatalog.Food food, String recognized) {
+        app.screen("foodDetail", food.name(), food.group(), this::show, body -> {
+            LinearLayout calculator = ui.card();
+            if (recognized != null) {
+                ui.note(calculator, "识别候选 · " + recognized + "；估算依据 · " + food.name());
+                ui.gap(calculator, 9);
+            }
+            ui.note(calculator, "每 100 g · " + food.kcalPer100() + " kcal");
+            ui.note(calculator, "常用份量 · 1" + food.portion() + " ≈ " + Ui.number(food.grams())
+                    + " g · " + Ui.number(food.calories(food.grams())) + " kcal");
+            ui.gap(calculator, 13);
+            TextView estimate = ui.text("", 24, Ui.FOREST, true);
+            estimate.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            calculator.addView(estimate);
+            ui.gap(calculator, 10);
+            EditText portion = ui.field("份数", "1", NUMBER, 14);
+            EditText grams = ui.field("克数", Ui.number(food.grams()), NUMBER, 14);
+            calculator.addView(ui.text("份量（" + food.portion() + "）", 14, Ui.INK, true));
+            calculator.addView(portion);
+            ui.gap(calculator, 9);
+            calculator.addView(ui.text("可食重量（g）", 14, Ui.INK, true));
+            calculator.addView(grams);
+            boolean[] changing = {false};
+            updateEstimate(estimate, food, food.grams());
+            ui.watch(grams, input -> {
+                if (changing[0]) return;
+                changing[0] = true;
+                try {
+                    double weight = Ui.decimal(input);
+                    updateEstimate(estimate, food, weight);
+                    portion.setText(Ui.weight(weight / food.grams()));
+                } catch (IllegalArgumentException invalid) {
+                    estimate.setText(input.isEmpty() ? "输入克数或份量" : "请输入有效克数（0–100000 g）");
+                    portion.setText("");
+                } finally {
+                    changing[0] = false;
+                }
+            });
+            ui.watch(portion, input -> {
+                if (changing[0]) return;
+                changing[0] = true;
+                try {
+                    double weight = Ui.decimal(input) * food.grams();
+                    updateEstimate(estimate, food, weight);
+                    grams.setText(Ui.weight(weight));
+                } catch (IllegalArgumentException invalid) {
+                    estimate.setText(input.isEmpty() ? "输入克数或份量" : "份量对应的克数超出范围");
+                    grams.setText("");
+                } finally {
+                    changing[0] = false;
+                }
+            });
+            ui.addCard(body, calculator);
+            ui.note(body, food.source().contains(";") ? "来源 · Fittee 示例配方，按 USDA SR28 原料及成品重量估算。"
+                    : "来源 · USDA SR28，食物编号 " + food.source() + "。常用份量为本地参考。" );
+            ui.gap(body, 8);
+            body.addView(ui.button("数据来源与许可", false, this::source));
+        });
+    }
+
+    private void updateEstimate(TextView view, FoodCatalog.Food food, double weight) {
+        view.setText("约 " + Ui.number(food.calories(weight)) + " kcal");
+    }
+
+    private void source() {
+        new AlertDialog.Builder(app).setTitle("食物数据来源与许可")
+                .setMessage("热量参考来自 USDA Agricultural Research Service 的 Standard Reference Release 28（SR28）。"
+                        + "FoodData Central 将数据按 CC0 1.0 发布，可再分发。\n\n"
+                        + "中文名称、搜索词、常用份量和示例配方由 Fittee 整理。标记「配方」的食物依据原料和成品重量计算。"
+                        + "不同食材、品牌和做法会有差异。\n\nhttps://fdc.nal.usda.gov/download-datasets/")
+                .setPositiveButton("好", null).show();
+    }
+
+    private void startCamera() {
+        if (pendingPhoto != null || visionBusy) return;
+        app.hideKeyboard();
+        String name = UUID.randomUUID() + ".jpg";
+        File file = AppFiles.file(app, AppFiles.PHOTO, name);
+        try {
+            File directory = file.getParentFile();
+            if ((!directory.isDirectory() && !directory.mkdirs()) || !file.createNewFile()) {
+                throw new IOException("无法创建照片文件");
+            }
+            var photoUri = AppFiles.uri(app, AppFiles.PHOTO, name);
+            var capture = new Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+                    .putExtra(MediaStore.EXTRA_OUTPUT, photoUri)
+                    .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            capture.setClipData(ClipData.newRawUri("Fittee 照片", photoUri));
+            pendingPhoto = name;
+            app.startActivityForResult(capture, CAMERA_REQUEST);
+        } catch (IOException | RuntimeException error) {
+            pendingPhoto = null;
+            file.delete();
+            app.alert("无法打开相机", "请检查设备相机或继续搜索本地食物。");
+        }
+    }
+
+    void photoResult(boolean accepted) {
+        if (pendingPhoto == null) return;
+        String name = pendingPhoto;
+        pendingPhoto = null;
+        app.revokeUriPermission(AppFiles.uri(app, AppFiles.PHOTO, name),
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        File file = AppFiles.file(app, AppFiles.PHOTO, name);
+        if (!accepted) {
+            file.delete();
+            app.toast("已取消拍照");
+            return;
+        }
+        visionBusy = true;
+        if ("food".equals(app.page)) show();
+        app.async(() -> {
+            try {
+                return Vision.photo(file);
+            } finally {
+                Files.deleteIfExists(file.toPath());
+            }
+        }, photo -> {
+            visionBusy = false;
+            if ("food".equals(app.page)) show();
+            if (app.tab == MainActivity.Tab.FOOD) confirmSend(photo);
+            else photo.recycle();
+        }, error -> {
+            visionBusy = false;
+            if ("food".equals(app.page)) show();
+            app.alert("无法读取照片", "可以重新拍照或使用本地搜索。");
+        });
+    }
+
+    private void confirmSend(Bitmap photo) {
+        Vision.Config config;
+        try {
+            config = vault.load();
+        } catch (Exception invalid) {
+            config = null;
+        }
+        LinearLayout content = ui.column();
+        ui.pad(content, 18, 6);
+        ImageView preview = new ImageView(app);
+        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        preview.setImageBitmap(photo);
+        preview.setContentDescription("待识别的照片预览");
+        content.addView(preview, new LinearLayout.LayoutParams(-1, ui.dp(188)));
+        ui.gap(content, 8);
+        Vision.Config selectedConfig = config;
+        AlertDialog.Builder builder = new AlertDialog.Builder(app).setView(content).setNegativeButton("取消", null);
+        boolean[] sending = {false};
+        if (config == null) {
+            ui.note(content, "请先在设置中填写 HTTPS 服务地址、API 密钥和视觉模型。照片仅在此处预览。");
+            builder.setTitle("尚未配置视觉服务").setPositiveButton("去设置", (dialog, which) -> {
+                app.switchTab(MainActivity.Tab.SETTINGS);
+                app.settings.visionSettings();
+            });
+        } else {
+            ui.note(content, "本次将把这张照片发送至\n" + Vision.endpoint(config.address())
+                    + "\n模型 · " + config.model());
+            builder.setTitle("发送这张照片识别？").setPositiveButton("确认发送", (dialog, which) -> {
+                sending[0] = true;
+                identify(selectedConfig, photo);
+            });
+        }
+        AlertDialog dialog = builder.create();
+        dialog.setOnDismissListener(ignored -> {
+            preview.setImageDrawable(null);
+            if (!sending[0]) photo.recycle();
+        });
+        dialog.show();
+    }
+
+    private void identify(Vision.Config config, Bitmap photo) {
+        visionBusy = true;
+        pendingCandidates = List.of();
+        if ("food".equals(app.page)) show();
+        app.async(() -> {
+            try {
+                return Vision.identify(config, photo);
+            } finally {
+                photo.recycle();
+            }
+        }, result -> {
+            visionBusy = false;
+            pendingCandidates = result;
+            if ("food".equals(app.page)) show();
+            if (result.isEmpty()) app.alert("未识别到食物", "可用本地搜索查找食物。");
+            else if ("food".equals(app.page)) chooseCandidate();
+        }, error -> {
+            visionBusy = false;
+            if ("food".equals(app.page)) show();
+            app.alert("识别失败", "请检查网络、服务配置和视觉模型。仍可使用本地搜索查询热量。");
+        });
+    }
+
+    private void chooseCandidate() {
+        String[] names = pendingCandidates.toArray(String[]::new);
+        new AlertDialog.Builder(app).setTitle("选择一种食物")
+                .setItems(names, (dialog, index) -> selectCandidate(names[index]))
+                .setNegativeButton("取消", null).show();
+    }
+
+    private void selectCandidate(String name) {
+        pendingCandidates = List.of();
+        FoodCatalog.Food exact = catalog.exact(name);
+        if (exact != null) {
+            candidate = null;
+            detail(exact, name);
+        } else {
+            candidate = name;
+            group = null;
+            query = name;
+            show();
+        }
+    }
+}

@@ -1,0 +1,257 @@
+package com.fittee.app;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
+import java.util.Locale;
+import java.util.function.Consumer;
+
+final class Ui {
+    static final int PAPER = 0xfff5f4ed;
+    static final int SURFACE = 0xfffffff9;
+    static final int INK = 0xff172b22;
+    static final int MUTED = 0xff506459;
+    static final int FOREST = 0xff294436;
+    static final int SAGE = 0xffe5ebdc;
+    static final int LINE = 0xffdbe1d4;
+    static final int CITRON = 0xffe1ecaa;
+    static final int RUST = 0xffac3a35;
+
+    private final Context context;
+
+    Ui(Context context) {
+        this.context = context;
+    }
+
+    int dp(float value) {
+        return Math.round(context.getResources().getDisplayMetrics().density * value);
+    }
+
+    TextView text(CharSequence value, int sp, int color, boolean bold) {
+        TextView element = new TextView(context);
+        element.setText(value);
+        element.setTextSize(sp);
+        element.setTextColor(color);
+        element.setTypeface(Typeface.create("sans-serif", bold ? Typeface.BOLD : Typeface.NORMAL));
+        return element;
+    }
+
+    LinearLayout column() {
+        LinearLayout layout = new LinearLayout(context);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    LinearLayout row() {
+        LinearLayout layout = new LinearLayout(context);
+        layout.setGravity(Gravity.CENTER_VERTICAL);
+        return layout;
+    }
+
+    void pad(View view, int x, int y) {
+        view.setPadding(dp(x), dp(y), dp(x), dp(y));
+    }
+
+    void gap(LinearLayout parent, int value) {
+        View space = new View(context);
+        parent.addView(space, parent.getOrientation() == LinearLayout.VERTICAL
+                ? new LinearLayout.LayoutParams(1, dp(value)) : new LinearLayout.LayoutParams(dp(value), 1));
+    }
+
+    GradientDrawable shape(int color, int radius, int stroke) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+        if (stroke != 0) shape.setStroke(dp(1), stroke);
+        return shape;
+    }
+
+    void click(View view, int background, int radius, int stroke, Runnable action) {
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x334e7456), shape(background, radius, stroke), null));
+        view.setOnClickListener(ignored -> action.run());
+        view.setFocusable(true);
+    }
+
+    TextView button(String value, boolean primary, Runnable action) {
+        return button(value, primary ? FOREST : SAGE, primary ? Color.WHITE : INK, action);
+    }
+
+    TextView button(String value, int bg, int color, Runnable action) {
+        TextView button = text(value, 15, color, true);
+        button.setMinHeight(dp(48));
+        button.setGravity(Gravity.CENTER);
+        pad(button, 14, 8);
+        click(button, bg, 12, 0, action);
+        return button;
+    }
+
+    TextView chip(String value, boolean active, Runnable action) {
+        TextView view = text(value, 13, active ? Color.WHITE : INK, true);
+        view.setMinHeight(dp(44));
+        view.setGravity(Gravity.CENTER);
+        pad(view, 12, 6);
+        click(view, active ? FOREST : SURFACE, 14, active ? 0 : LINE, action);
+        view.setSelected(active);
+        return view;
+    }
+
+    LinearLayout card() {
+        LinearLayout card = column();
+        card.setBackground(shape(SURFACE, 16, LINE));
+        pad(card, 15, 14);
+        return card;
+    }
+
+    void addCard(LinearLayout parent, LinearLayout card) {
+        parent.addView(card, new LinearLayout.LayoutParams(-1, -2));
+        gap(parent, 9);
+    }
+
+    void heading(LinearLayout parent, String value) {
+        parent.addView(text(value, 19, INK, true));
+        gap(parent, 8);
+    }
+
+    void note(LinearLayout parent, String value) {
+        TextView note = text(value, 14, MUTED, false);
+        note.setLineSpacing(dp(3), 1f);
+        parent.addView(note);
+    }
+
+    EditText field(String hint, String value, int type, int maxLength) {
+        EditText field = new EditText(context);
+        field.setTextSize(16);
+        field.setTextColor(INK);
+        field.setHintTextColor(MUTED);
+        field.setSingleLine(true);
+        field.setInputType(type);
+        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(maxLength)});
+        field.setBackground(shape(SURFACE, 10, LINE));
+        field.setMinHeight(dp(49));
+        pad(field, 11, 8);
+        field.setHint(hint);
+        field.setText(value);
+        return field;
+    }
+
+    void watch(EditText field, Consumer<String> action) {
+        field.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                action.accept(s.toString());
+            }
+            @Override public void afterTextChanged(Editable editable) {}
+        });
+    }
+
+    static String number(double value) {
+        return format(value, "0.##");
+    }
+
+    static String weight(double value) {
+        return format(value, "0.####");
+    }
+
+    private static String format(double value, String pattern) {
+        return new DecimalFormat(pattern, DecimalFormatSymbols.getInstance(Locale.ROOT)).format(value);
+    }
+
+    static double decimal(String text) {
+        if (text.length() > 20 || !text.matches("[0-9]+([.,][0-9]+)?|[.,][0-9]+")) {
+            throw new NumberFormatException();
+        }
+        return Double.parseDouble(text.replace(',', '.'));
+    }
+
+    static final class Glyph extends View {
+        private final String kind;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        Glyph(Context context, String kind, int color) {
+            super(context);
+            this.kind = kind;
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1.75f);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float scale = Math.min(getWidth(), getHeight()) / 24f;
+            canvas.save();
+            canvas.translate((getWidth() - 24 * scale) / 2, (getHeight() - 24 * scale) / 2);
+            canvas.scale(scale, scale);
+            switch (kind) {
+                case "calendar" -> {
+                    canvas.drawRoundRect(3.5f, 5.5f, 20.5f, 20, 2, 2, paint);
+                    line(canvas, 4, 10, 20, 10);
+                    line(canvas, 8, 3, 8, 7);
+                    line(canvas, 16, 3, 16, 7);
+                    line(canvas, 8, 15, 10, 15);
+                    line(canvas, 14, 15, 16, 15);
+                }
+                case "training" -> {
+                    line(canvas, 7, 12, 17, 12);
+                    canvas.drawRoundRect(4, 6, 7, 18, 1, 1, paint);
+                    canvas.drawRoundRect(17, 6, 20, 18, 1, 1, paint);
+                    line(canvas, 2, 9, 2, 15);
+                    line(canvas, 22, 9, 22, 15);
+                }
+                case "food" -> {
+                    canvas.drawArc(4, 3, 20, 19, 0, 180, false, paint);
+                    line(canvas, 4, 11, 20, 11);
+                    line(canvas, 9, 21, 15, 21);
+                    canvas.drawArc(10, 3, 15, 9, 195, 115, false, paint);
+                }
+                case "camera" -> {
+                    poly(canvas, 3, 7, 8, 7, 10, 4, 14, 4, 16, 7, 21, 7, 21, 19, 3, 19, 3, 7);
+                    canvas.drawCircle(12, 13, 3, paint);
+                }
+                case "settings" -> {
+                    line(canvas, 4, 6, 20, 6);
+                    line(canvas, 4, 12, 20, 12);
+                    line(canvas, 4, 18, 20, 18);
+                    paint.setStrokeWidth(4);
+                    line(canvas, 8, 5.5f, 8, 6.5f);
+                    line(canvas, 15, 11.5f, 15, 12.5f);
+                    line(canvas, 10, 17.5f, 10, 18.5f);
+                    paint.setStrokeWidth(1.75f);
+                }
+                case "back" -> poly(canvas, 14, 5, 7, 12, 14, 19);
+                case "next" -> poly(canvas, 10, 5, 17, 12, 10, 19);
+                default -> poly(canvas, 8, 5, 15, 12, 8, 19);
+            }
+            canvas.restore();
+        }
+
+        private void line(Canvas canvas, float x1, float y1, float x2, float y2) {
+            canvas.drawLine(x1, y1, x2, y2, paint);
+        }
+
+        private void poly(Canvas canvas, float... points) {
+            Path path = new Path();
+            path.moveTo(points[0], points[1]);
+            for (int i = 2; i < points.length; i += 2) path.lineTo(points[i], points[i + 1]);
+            canvas.drawPath(path, paint);
+        }
+    }
+}

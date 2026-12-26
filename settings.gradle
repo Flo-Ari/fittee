@@ -1,0 +1,38 @@
+pluginManagement {
+    repositories {
+        def mirror = System.getenv('FITTEE_GOOGLE_MAVEN_MIRROR')
+        if (mirror) {
+            maven {
+                url = uri(mirror)
+                content {
+                    includeGroupByRegex('com\\.android(\\..*)?')
+                    includeGroupByRegex('androidx(\\..*)?')
+                    includeGroup('com.google.testing.platform')
+                }
+            }
+        } else google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        def mirror = System.getenv('FITTEE_GOOGLE_MAVEN_MIRROR')
+        if (mirror) {
+            maven {
+                url = uri(mirror)
+                content {
+                    includeGroupByRegex('com\\.android(\\..*)?')
+                    includeGroupByRegex('androidx(\\..*)?')
+                    includeGroup('com.google.testing.platform')
+                }
+            }
+        } else google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'Fittee'
+include ':app'
