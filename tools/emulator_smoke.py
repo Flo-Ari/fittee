@@ -43,12 +43,14 @@ class Device:
             raise AssertionError(f"Expected {label!r}")
 
     def tap(self, label, contains=False, index=0, search_scroll=False):
-        for attempt in range(5 if search_scroll else 1):
+        attempts = 5 if search_scroll else 1
+        for attempt in range(attempts):
             found = self.find(label, contains)
             if len(found) > index:
                 self.tap_node(found[index])
                 return
-            self.call("shell", "input", "swipe", "340", "1210", "340", "480", "430")
+            if attempt + 1 < attempts:
+                self.call("shell", "input", "swipe", "340", "1210", "340", "480", "430")
         raise AssertionError(f"Missing touch target {label!r}")
 
     def tap_node(self, node):

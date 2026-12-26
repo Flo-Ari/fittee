@@ -126,7 +126,7 @@ final class TrainingPage {
                     if (picker) addExercise(exercise);
                     else history(exercise);
                 });
-                row.addView(card, new LinearLayout.LayoutParams(0, -1, 1));
+                row.addView(card, new LinearLayout.LayoutParams(0, -2, 1));
             }
             body.addView(row, new LinearLayout.LayoutParams(-1, -2));
             ui.gap(body, 8);

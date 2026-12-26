@@ -120,6 +120,7 @@ final class Vision {
         }
     }
 
+    @android.annotation.SuppressLint("ExifInterface") // Only system camera JPEG orientation is read on API 30+.
     static Bitmap photo(File file) throws IOException {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;

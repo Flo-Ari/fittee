@@ -1,22 +1,26 @@
 package com.fittee.app;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Picture;
 import android.view.View;
 
+@SuppressLint("ViewConstructor") // Exercise illustrations are created in code with their exercise.
 final class ExerciseArt extends View {
     private static final int OUTLINE = 0xff344d3a;
     private static final int EQUIPMENT = 0xff81967b;
-    private final Training.Exercise exercise;
+    private final Picture drawing = new Picture();
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     ExerciseArt(Context context, Training.Exercise exercise) {
         super(context);
-        this.exercise = exercise;
         line.setStrokeCap(Paint.Cap.ROUND);
         line.setStrokeJoin(Paint.Join.ROUND);
+        drawArt(drawing.beginRecording(108, 74), exercise);
+        drawing.endRecording();
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
@@ -25,6 +29,11 @@ final class ExerciseArt extends View {
         canvas.save();
         canvas.translate((getWidth() - 108 * scale) / 2, (getHeight() - 74 * scale) / 2);
         canvas.scale(scale, scale);
+        canvas.drawPicture(drawing);
+        canvas.restore();
+    }
+
+    private void drawArt(Canvas canvas, Training.Exercise exercise) {
         fill(canvas, 54, 36, 32, 0xffd7e3ca);
         equipment(canvas, 16, 62, 92, 62);
         switch (exercise) {
@@ -101,7 +110,6 @@ final class ExerciseArt extends View {
                 body(canvas, 54, 33, 64, 31, 70, 24, 67, 12);
             }
         }
-        canvas.restore();
     }
 
     private void pose(Canvas canvas, float headX, float headY, float[] torso, float[] arm) {

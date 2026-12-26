@@ -180,6 +180,7 @@ final class Ui {
         return Double.parseDouble(text.replace(',', '.'));
     }
 
+    @android.annotation.SuppressLint("ViewConstructor") // Nav and action glyphs are created in code.
     static final class Glyph extends View {
         private final String kind;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);

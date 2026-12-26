@@ -1,5 +1,6 @@
 package com.fittee.app;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -10,6 +11,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 
+@SuppressLint("ViewConstructor") // Training history is supplied when the chart is created in code.
 final class TrendView extends View {
     record Value(String date, double measure) {}
 

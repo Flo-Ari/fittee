@@ -188,7 +188,7 @@ final class FoodPage {
     }
 
     private void updateEstimate(TextView view, FoodCatalog.Food food, double weight) {
-        view.setText("约 " + Ui.number(food.calories(weight)) + " kcal");
+        view.setText(app.getString(R.string.food_estimate, Ui.number(food.calories(weight))));
     }
 
     private void source() {
@@ -320,7 +320,7 @@ final class FoodPage {
     }
 
     private void chooseCandidate() {
-        String[] names = pendingCandidates.toArray(String[]::new);
+        String[] names = pendingCandidates.toArray(new String[0]);
         new AlertDialog.Builder(app).setTitle("选择一种食物")
                 .setItems(names, (dialog, index) -> selectCandidate(names[index]))
                 .setNegativeButton("取消", null).show();

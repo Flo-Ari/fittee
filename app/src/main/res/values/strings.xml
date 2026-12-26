@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="food_estimate">约 %1$s kcal</string>
+</resources>
