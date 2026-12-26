@@ -34,3 +34,9 @@ python3 tools/prepare_android_update.py app/build/outputs/apk/release/app-releas
 ```
 
 附件包括 `fittee.apk`、`android-update.json` 和 `SHA256SUMS`。应用只从 `Flo-Ari/fittee` 的最新正式 Release 发现更新，清单绑定该 Release 的标签和应用标识。APK 必须同时匹配清单的大小、SHA-256 和版本，并与本机安装使用同一组签名证书。安装仍需用户在系统安装界面确认。文件备份和更新交互参考 [Bookee v0.1.23](https://github.com/Flo-Ari/bookee/releases/tag/v0.1.23)。
+
+## 正式发版后的标签保留
+
+将正式的 `v主版本.次版本.修订版本` Git 标签指向已验证的交付提交。正式 Release 发布后，`version-tags.yml` 核实远端标签、GitHub「最新正式版」、已签名 APK 和更新清单。必要时，可用同一工作流的手动运行入口补跑。
+
+按三个版本号分量的数值降序保留最近三个正式版本标签。第四及更早的远端正式版本标签才进入清理计划，其他标签照常保留。流程只操作 Git 标签，核对清理前后的 Release、上传附件以及最新正式版。若核对失败，流程用之前保存的 Git 对象恢复删除的标签。GitHub 锁定的不可变 Release 标签继续保留，并在任务日志中列明。GitHub 按标签动态生成的源码归档取决于对应 Git 标签。 [GitHub 不可变 Release](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
