@@ -6,10 +6,16 @@ import android.content.Intent;
 import android.os.Bundle;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.security.KeyStore;
+import java.security.cert.CertificateFactory;
 import java.time.LocalDate;
 import java.util.Set;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManagerFactory;
 
 public final class DeviceChecks extends Instrumentation {
     private Bundle options;
@@ -26,6 +32,9 @@ public final class DeviceChecks extends Instrumentation {
             if (options.containsKey("installVerified")) {
                 installVerified();
                 report.putString("stream", "\nVerified APK and opened Android package installer.\n");
+            } else if (options.containsKey("visionFixture")) {
+                openVisionFixture();
+                report.putString("stream", "\nClosed the HTTPS vision test fixture.\n");
             } else {
                 testRestoreFailure();
                 testApks();
@@ -35,6 +44,32 @@ public final class DeviceChecks extends Instrumentation {
         } catch (Exception | AssertionError error) {
             report.putString("stream", "\nFittee device check failed: " + error + "\n");
             finish(Activity.RESULT_CANCELED, report);
+        }
+    }
+
+    private void openVisionFixture() throws Exception {
+        var context = getTargetContext();
+        File root = context.getCacheDir();
+        KeyStore keys = KeyStore.getInstance(KeyStore.getDefaultType());
+        keys.load(null);
+        try (var input = new FileInputStream(new File(root, "vision-fixture.pem"))) {
+            keys.setCertificateEntry("local-fixture", CertificateFactory.getInstance("X.509").generateCertificate(input));
+        }
+        TrustManagerFactory trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        trust.init(keys);
+        SSLContext ssl = SSLContext.getInstance("TLS");
+        ssl.init(null, trust.getTrustManagers(), null);
+        var defaults = HttpsURLConnection.getDefaultSSLSocketFactory();
+        File done = new File(root, "vision-fixture.done");
+        Files.deleteIfExists(done.toPath());
+        try {
+            HttpsURLConnection.setDefaultSSLSocketFactory(ssl.getSocketFactory());
+            startActivitySync(new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            long deadline = android.os.SystemClock.uptimeMillis() + 300_000;
+            while (!done.exists() && android.os.SystemClock.uptimeMillis() < deadline) Thread.sleep(250);
+        } finally {
+            HttpsURLConnection.setDefaultSSLSocketFactory(defaults);
+            Files.deleteIfExists(done.toPath());
         }
     }
 
