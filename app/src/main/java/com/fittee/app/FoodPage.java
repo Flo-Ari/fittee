@@ -131,7 +131,7 @@ final class FoodPage {
         app.screen("foodDetail", food.name(), food.group(), this::show, body -> {
             LinearLayout calculator = ui.card();
             if (recognized != null) {
-                ui.note(calculator, "识别候选 · " + recognized + "；估算依据 · " + food.name());
+                ui.note(calculator, "识别候选 · " + recognized + "\n估算依据 · " + food.name());
                 ui.gap(calculator, 9);
             }
             ui.note(calculator, "每 100 g · " + food.kcalPer100() + " kcal");

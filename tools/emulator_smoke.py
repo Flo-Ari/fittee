@@ -23,7 +23,9 @@ class Device:
         path = "/data/local/tmp/fittee-window.xml"
         for _ in range(3):
             try:
-                self.call("shell", "uiautomator", "dump", path)
+                if path not in self.call("shell", "uiautomator", "dump", path):
+                    time.sleep(1)
+                    continue
                 xml = self.call("shell", "cat", path)
                 return list(ET.fromstring(xml).iter("node"))
             except (subprocess.CalledProcessError, ET.ParseError):
@@ -75,6 +77,7 @@ class Device:
         self.call("shell", "input", "keyevent", "4")
 
     def screenshot(self, name):
+        time.sleep(0.35)
         with (self.output / f"{name}.png").open("wb") as file:
             subprocess.run([*self.command, "exec-out", "screencap", "-p"], stdout=file, check=True)
 
