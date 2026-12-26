@@ -21,9 +21,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Install Android SDK packages
         run: |
-          sdk_manager=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)
-          test -x "$sdk_manager"
-          "$sdk_manager" 'platforms;android-35' 'build-tools;35.0.0'
+          if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" || ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]]; then
+            sdk_manager=$(find -L "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)
+            test -x "$sdk_manager"
+            "$sdk_manager" 'platforms;android-35' 'build-tools;35.0.0'
+          fi
       - name: Build, lint and run tests
         run: ./gradlew :app:assembleDebug :app:assembleRelease :app:lintDebug :app:testDebugUnitTest
       - name: Upload trial APK and reports

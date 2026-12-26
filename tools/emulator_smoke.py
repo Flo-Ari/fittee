@@ -125,8 +125,10 @@ def main():
     device.tap("保存")
     device.tap("完成这个动作")
     device.tap("保存训练")
-    device.see("1 个动作 · 2 个正式组")
-    assert len(device.state()["sessions"]) == 1
+    device.see("68.8 kg", contains=True)
+    session = device.state()["sessions"]
+    assert len(session) == 1 and session[0]["exercises"][0]["sets"] == [
+        {"kg": 40, "reps": 10}, {"kg": 55, "reps": 6}]
 
     device.tap("记录训练")
     device.tap("添加动作")
