@@ -8,6 +8,7 @@ import android.os.Bundle;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.security.KeyStore;
 import java.security.cert.CertificateFactory;
@@ -29,9 +30,9 @@ public final class DeviceChecks extends Instrumentation {
     @Override public void onStart() {
         Bundle report = new Bundle();
         try {
-            if (options.containsKey("installVerified")) {
-                installVerified();
-                report.putString("stream", "\nVerified APK and opened Android package installer.\n");
+            if (options.containsKey("updateFixture")) {
+                openUpdateFixture();
+                report.putString("stream", "\nClosed the verified update UI fixture.\n");
             } else if (options.containsKey("visionFixture")) {
                 openVisionFixture();
                 report.putString("stream", "\nClosed the HTTPS vision test fixture.\n");
@@ -115,7 +116,7 @@ public final class DeviceChecks extends Instrumentation {
         reject(() -> updates.validateApk(installed, sameVersion), "版本");
     }
 
-    private void installVerified() throws Exception {
+    private void openUpdateFixture() throws Exception {
         var context = getTargetContext();
         Updates updates = new Updates(context);
         File staged = new File(new File(context.getCacheDir(), "apk-fixtures"), "same.apk");
@@ -124,8 +125,37 @@ public final class DeviceChecks extends Instrumentation {
         File cache = updates.cached(manifest);
         if (!cache.getParentFile().isDirectory() && !cache.getParentFile().mkdirs()) throw new IOException("cache directory");
         Files.copy(staged.toPath(), cache.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        assertTrue(context.getPackageManager().canRequestPackageInstalls(), "Fittee needs the Android install-from-this-source permission");
-        context.startActivity(SettingsPage.installIntent(context, cache).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        var activity = (MainActivity) startActivitySync(new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        var checking = SettingsPage.class.getDeclaredField("checking");
+        checking.setAccessible(true);
+        boolean[] running = {true};
+        long deadline = android.os.SystemClock.uptimeMillis() + 30_000;
+        while (running[0] && android.os.SystemClock.uptimeMillis() < deadline) {
+            runOnMainSync(() -> {
+                try {
+                    running[0] = checking.getBoolean(activity.settings);
+                } catch (IllegalAccessException failure) {
+                    throw new AssertionError(failure);
+                }
+            });
+            if (running[0]) Thread.sleep(250);
+        }
+        assertTrue(!running[0], "Live startup check did not finish");
+        var available = SettingsPage.class.getDeclaredField("available");
+        available.setAccessible(true);
+        runOnMainSync(() -> {
+            try {
+                available.set(activity.settings, new Updates.Release(manifest,
+                        URI.create("https://github.com/Flo-Ari/fittee/releases/download/v0.1.1/fittee.apk"), "Emulator update fixture"));
+                activity.switchTab(MainActivity.Tab.SETTINGS);
+            } catch (IllegalAccessException failure) {
+                throw new AssertionError(failure);
+            }
+        });
+        File done = new File(context.getCacheDir(), "update-fixture.done");
+        Files.deleteIfExists(done.toPath());
+        long end = android.os.SystemClock.uptimeMillis() + 120_000;
+        while (!done.exists() && android.os.SystemClock.uptimeMillis() < end) Thread.sleep(250);
     }
 
     private static Updates.Manifest manifest(File apk) throws Exception {
