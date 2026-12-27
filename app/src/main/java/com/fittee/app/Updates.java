@@ -35,7 +35,7 @@ final class Updates {
             "objects.githubusercontent.com", "github-releases.githubusercontent.com");
 
     record Manifest(String tag, String version, long versionCode, String applicationId, String sha256, long size) {}
-    record Release(Manifest manifest, URI download, String notes) {}
+    record Release(Manifest manifest, URI download) {}
     private record Asset(URI url, long size, String digest) {}
 
     private final Context context;
@@ -68,7 +68,7 @@ final class Updates {
             return null;
         }
         String tag = Backup.string(release.get("tag_name"));
-        if (!validTag(tag)) throw new IOException("GitHub 正式版标签格式无效");
+        if (!validTag(tag)) throw new IOException("更新标签格式无效");
         JSONArray assets = release.getJSONArray("assets");
         Asset manifestAsset = asset(assets, tag, MANIFEST);
         Asset apkAsset = asset(assets, tag, APK);
@@ -90,8 +90,7 @@ final class Updates {
             throw new IOException("发布附件与更新清单不一致");
         }
         if (manifest.versionCode() <= installed().versionCode()) return null;
-        String notes = release.optString("body", "");
-        return new Release(manifest, apkAsset.url(), notes.substring(0, Math.min(notes.length(), 3000)));
+        return new Release(manifest, apkAsset.url());
     }
 
     static Manifest parse(JSONObject json, String releaseTag, String appId) throws JSONException {
@@ -207,7 +206,7 @@ final class Updates {
             }
             found = new Asset(URI.create(expected), size, digest.isEmpty() ? "" : digest.substring(7));
         }
-        if (found == null) throw new IOException("正式版缺少 " + name);
+        if (found == null) throw new IOException("更新缺少 " + name);
         return found;
     }
 

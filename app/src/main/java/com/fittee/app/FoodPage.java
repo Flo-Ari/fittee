@@ -57,7 +57,7 @@ final class FoodPage {
     }
 
     void show() {
-        app.screen("food", "食物热量", "按份量或克数估算", null, body -> {
+        app.screen("food", "食物热量", null, null, body -> {
             LinearLayout actions = ui.row();
             actions.addView(ui.button(visionBusy ? "正在识别照片…" : "拍照识食物", true, this::startCamera),
                     new LinearLayout.LayoutParams(0, -2, 1));

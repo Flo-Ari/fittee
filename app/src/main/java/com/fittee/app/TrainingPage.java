@@ -85,15 +85,11 @@ final class TrainingPage {
             LinearLayout hero = ui.column();
             ui.pad(hero, 18, 15);
             hero.setBackground(ui.shape(Ui.FOREST, 18, 0));
-            if (draftDate == null) {
-                hero.addView(ui.text("记录正式组", 22, Ui.SURFACE, true));
-                hero.addView(ui.text("逐组填写重量与次数，随时查看上次表现。", 14, Ui.CITRON, false));
-            } else {
-                hero.addView(ui.text("继续训练", 22, Ui.SURFACE, true));
+            if (draftDate != null) {
                 hero.addView(ui.text(draftDate + " · " + draft.size() + " 个动作 · " + count() + " 个正式组",
                         14, Ui.CITRON, false));
+                ui.gap(hero, 11);
             }
-            ui.gap(hero, 11);
             hero.addView(ui.button(draftDate == null ? "开始训练" : "打开训练草稿", Ui.CITRON, Ui.INK, () -> {
                 if (draftDate == null) draftDate = LocalDate.now();
                 showDraft();

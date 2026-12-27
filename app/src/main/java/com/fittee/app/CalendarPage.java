@@ -43,7 +43,7 @@ final class CalendarPage {
     }
 
     void show() {
-        app.screen("calendar", "Fittee", "训练日历", null, body -> {
+        app.screen("calendar", "日历", null, null, body -> {
             LocalDate today = LocalDate.now();
             Backup.Data data = app.store.data();
             LinearLayout calendar = ui.card();

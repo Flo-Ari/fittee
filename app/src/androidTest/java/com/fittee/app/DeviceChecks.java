@@ -146,7 +146,7 @@ public final class DeviceChecks extends Instrumentation {
         runOnMainSync(() -> {
             try {
                 available.set(activity.settings, new Updates.Release(manifest,
-                        URI.create("https://github.com/Flo-Ari/fittee/releases/download/v0.1.1/fittee.apk"), "Emulator update fixture"));
+                        URI.create("https://github.com/Flo-Ari/fittee/releases/download/v0.1.1/fittee.apk")));
                 activity.switchTab(MainActivity.Tab.SETTINGS);
             } catch (IllegalAccessException failure) {
                 throw new AssertionError(failure);

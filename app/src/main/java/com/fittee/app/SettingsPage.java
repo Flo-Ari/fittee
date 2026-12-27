@@ -274,7 +274,7 @@ final class SettingsPage {
     void version() {
         app.screen("version", "应用版本", null, this::show, body -> {
             LinearLayout card = ui.card();
-            card.addView(ui.text("Fittee  v" + installedVersion, 23, Ui.INK, true));
+            card.addView(ui.text("v" + installedVersion, 23, Ui.INK, true));
             ui.note(card, updateStatus);
             ui.addCard(body, card);
             body.addView(ui.button(checking ? "正在检查…" : "检查更新", false, () -> checkUpdates(true)));
@@ -284,7 +284,6 @@ final class SettingsPage {
             Updates.Manifest manifest = release.manifest();
             LinearLayout update = ui.card();
             ui.heading(update, "v" + manifest.version() + " 可用");
-            if (!release.notes().isBlank()) ui.note(update, release.notes());
             ui.gap(update, 8);
             TextView install = ui.button(downloading ? "正在验证更新…" : updates.cached(manifest).isFile()
                     ? "安装已下载更新" : "下载并安装更新", true, () -> download(release));
@@ -296,12 +295,12 @@ final class SettingsPage {
     void checkUpdates(boolean manual) {
         if (checking || downloading) return;
         checking = true;
-        updateStatus = "正在检查 GitHub 正式版…";
+        updateStatus = "正在检查更新…";
         if (manual && "version".equals(app.page)) version();
         app.async(updates::check, result -> {
             checking = false;
             available = result;
-            updateStatus = result == null ? "未发现更新的正式版" : "已发现正式版 v" + result.manifest().version();
+            updateStatus = result == null ? "暂无更新" : "发现更新";
             refreshUpdateViews();
         }, error -> {
             checking = false;
