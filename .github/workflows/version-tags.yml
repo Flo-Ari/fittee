@@ -1,0 +1,37 @@
+name: Keep the latest three Fittee version tags
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Latest published formal version tag
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fittee-version-tag-retention
+  cancel-in-progress: false
+
+jobs:
+  retain:
+    if: github.repository == 'Flo-Ari/fittee' && (github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false)
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify the published APK and retain version tags
+        run: python3 tools/retain_version_tags.py "$RELEASE_TAG" --build-tools "$ANDROID_HOME/build-tools/35.0.0" --apply

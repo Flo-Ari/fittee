@@ -1,0 +1,161 @@
+package com.fittee.app;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import org.junit.Test;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import static com.fittee.app.Training.Exercise.BENCH;
+import static com.fittee.app.Training.Exercise.PULLUP;
+import static org.junit.Assert.*;
+
+public class DomainTest {
+    private static final LocalDate DATE = LocalDate.of(2026, 1, 12);
+
+    @Test public void dailyWeightReplacesAndPartsStayIndependentOfTraining() {
+        var state = Backup.Data.empty().withDay(DATE, new Backup.Day(70.1, Set.of(Training.Part.CHEST)))
+                .withSession(session(DATE, 1, BENCH, new Training.WorkSet(50, 8)))
+                .withDay(DATE, new Backup.Day(70.7, Set.of(Training.Part.BACK, Training.Part.ARMS)));
+        assertEquals(1, state.days().size());
+        assertEquals(70.7, state.days().get(DATE).weight(), 0);
+        assertEquals(Set.of(Training.Part.BACK, Training.Part.ARMS), state.days().get(DATE).parts());
+        assertEquals(1, state.sessions().get(0).setCount());
+    }
+
+    @Test public void loadedTrendUsesHeaviestSetAndHigherRepsForTies() {
+        var old = session(DATE.minusDays(1), 3, BENCH, set(20, 40), set(60, 8), set(60, 9));
+        var sameDay = session(DATE, 5, BENCH, set(60, 3), set(65, 3));
+        var future = session(DATE.plusDays(1), 1, BENCH, set(90, 1));
+        var history = Training.history(List.of(future, sameDay, old), BENCH);
+        assertEquals(List.of(set(60, 9), set(65, 3), set(90, 1)), history.stream().map(Training.History::heaviest).toList());
+        assertEquals(sameDay, Training.previous(List.of(future, sameDay, old), BENCH, DATE).session());
+        assertNull(Training.previous(List.of(old), PULLUP, DATE));
+    }
+
+    @Test public void bodyweightTrendKeepsIndependentSeries() {
+        var bodyweight = session(DATE, 1, PULLUP, set(0, 9), set(0, 14), set(10, 4), set(12, 3), set(12, 5));
+        var weighted = session(DATE.plusDays(2), 2, PULLUP, set(16, 1));
+        var onlyBodyweight = session(DATE.plusDays(3), 3, PULLUP, set(0, 20));
+        var history = Training.history(List.of(onlyBodyweight, bodyweight, weighted), PULLUP);
+        assertEquals(set(0, 14), history.get(0).unweighted());
+        assertEquals(set(12, 5), history.get(0).heaviest());
+        assertNull(history.get(1).unweighted());
+        assertNull(history.get(2).heaviest());
+        assertEquals(set(0, 20), history.get(2).unweighted());
+    }
+
+    @Test public void backupRoundTripAndValidation() throws Exception {
+        Backup.Data data = new Backup.Data(Map.of(DATE, new Backup.Day(71.15, Set.of(Training.Part.CORE)),
+                DATE.plusDays(1), new Backup.Day(null, Set.of(Training.Part.ARMS))),
+                List.of(session(DATE, 7, PULLUP, set(0, 10), set(4.5, 7))), false);
+        byte[] backup = Backup.encode(data);
+        assertEquals(data, Backup.decode(backup));
+        JSONObject original = Backup.object(Backup.utf8(backup));
+        var wrongVersion = new JSONObject(original.toString()).put("version", 2);
+        assertThrows(JSONException.class, () -> Backup.decode(bytes(wrongVersion.toString())));
+        var duplicateDay = new JSONObject(original.toString());
+        duplicateDay.getJSONArray("days").put(duplicateDay.getJSONArray("days").get(0));
+        assertThrows(JSONException.class, () -> Backup.decode(bytes(duplicateDay.toString())));
+        var duplicateSession = new JSONObject(original.toString());
+        duplicateSession.getJSONArray("sessions").put(duplicateSession.getJSONArray("sessions").get(0));
+        assertThrows(JSONException.class, () -> Backup.decode(bytes(duplicateSession.toString())));
+        var badSet = new JSONObject(original.toString());
+        badSet.getJSONArray("sessions").getJSONObject(0).getJSONArray("exercises").getJSONObject(0)
+                .getJSONArray("sets").getJSONObject(0).put("reps", "10");
+        assertThrows(JSONException.class, () -> Backup.decode(bytes(badSet.toString())));
+        assertThrows(JSONException.class, () -> Backup.decode(bytes(original + " trailing")));
+        assertThrows(JSONException.class, () -> Backup.decode(new byte[]{(byte) 0xFF}));
+        assertThrows(IOException.class, () -> Backup.read(new ByteArrayInputStream(backup), 1));
+    }
+
+    @Test public void restoreKeepsOldDataOnWriteFailureAndSnapshotsCanBeRestored() throws Exception {
+        Path directory = Files.createTempDirectory("fittee-restore");
+        try {
+            var local = new LocalStore(directory.toFile());
+            Backup.Data data = Backup.Data.empty().withDay(DATE, new Backup.Day(71.0, Set.of()));
+            local.save(data);
+            Path blocker = Files.createDirectory(directory.resolve("fittee.json.pending"));
+            assertThrows(IOException.class, () -> local.restore(Backup.Data.empty()));
+            assertEquals(data, local.data());
+            assertEquals(data, new LocalStore(directory.toFile()).data());
+            assertEquals(data, LocalStore.readSnapshot(local.snapshots().get(0)));
+            Files.delete(blocker);
+            local.restore(Backup.Data.empty());
+            assertEquals(Backup.Data.empty(), new LocalStore(directory.toFile()).data());
+            var snapshot = local.snapshots().get(0);
+            local.restore(LocalStore.readSnapshot(snapshot));
+            assertEquals(data, new LocalStore(directory.toFile()).data());
+        } finally {
+            try (var files = Files.walk(directory)) {
+                for (Path file : files.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(file);
+            }
+        }
+    }
+
+    @Test public void catalogCanSearchAliasesAndCalculateGramsOrPortions() throws Exception {
+        FoodCatalog catalog = new FoodCatalog(Files.newInputStream(Path.of("src/main/assets/foods.tsv")));
+        FoodCatalog.Food rice = catalog.exact("白米饭");
+        assertNotNull(rice);
+        assertEquals("米饭（熟）", catalog.search("米饭", null).get(0).name());
+        assertEquals(130, rice.calories(100), .0001);
+        assertEquals(195, rice.calories(rice.grams()), .0001);
+        assertEquals(390, rice.calories(rice.grams() * 2), .0001);
+        assertEquals(104.65, rice.calories(80.5), .0001);
+        assertTrue(catalog.search("白米饭", "零食").isEmpty());
+        assertNull(catalog.exact("鱼香茄子"));
+        assertThrows(IllegalArgumentException.class, () -> rice.calories(-1));
+    }
+
+    @Test public void visionRequestAndResponseAreLimitedToCandidateNames() throws Exception {
+        var body = Vision.request("test-vision", "data:image/jpeg;base64,AA");
+        var content = body.getJSONArray("messages").getJSONObject(0).getJSONArray("content");
+        assertEquals("image_url", content.getJSONObject(1).getString("type"));
+        assertEquals("data:image/jpeg;base64,AA", content.getJSONObject(1).getJSONObject("image_url").getString("url"));
+        var response = new JSONObject().put("choices", new JSONArray().put(new JSONObject().put("message",
+                new JSONObject().put("content", "```json\n{\"foods\":[\"鸡蛋\",\"鱼香茄子\",\"鸡蛋\"],\"kcal\":1000}\n```"))));
+        assertEquals(List.of("鸡蛋", "鱼香茄子"), Vision.candidates(response));
+        assertEquals("https://example.com/v1/chat/completions", Vision.endpoint("https://example.com").toString());
+        assertEquals("https://example.com/custom/chat/completions",
+                Vision.endpoint("https://example.com/custom/chat/completions/").toString());
+        assertThrows(IllegalArgumentException.class, () -> Vision.endpoint("http://example.com/v1"));
+        assertThrows(IllegalArgumentException.class, () -> Vision.endpoint("https://user@example.com/v1"));
+    }
+
+    @Test public void rejectsUnboundOrInvalidUpdateMetadata() throws Exception {
+        JSONObject manifest = new JSONObject().put("schemaVersion", 1).put("tag", "v0.1.1").put("version", "0.1.1")
+                .put("applicationId", "com.fittee.app").put("asset", "fittee.apk").put("versionCode", 2)
+                .put("size", 1000).put("sha256", "abcdef0123456789".repeat(4));
+        assertEquals(2, Updates.parse(manifest, "v0.1.1", "com.fittee.app").versionCode());
+        assertThrows(JSONException.class, () -> Updates.parse(manifest, "v0.1.2", "com.fittee.app"));
+        assertThrows(JSONException.class, () -> Updates.parse(manifest, "v0.1.1", "com.example.other"));
+        assertThrows(JSONException.class, () -> Updates.parse(new JSONObject(manifest.toString())
+                .put("asset", "../fittee.apk"), "v0.1.1", "com.fittee.app"));
+        assertThrows(JSONException.class, () -> Updates.parse(new JSONObject(manifest.toString())
+                .put("size", 210L * 1024 * 1024), "v0.1.1", "com.fittee.app"));
+        assertThrows(JSONException.class, () -> Updates.parse(new JSONObject(manifest.toString())
+                .put("sha256", "garbage"), "v0.1.1", "com.fittee.app"));
+    }
+
+    private static Training.Session session(LocalDate date, long time, Training.Exercise exercise, Training.WorkSet... sets) {
+        return new Training.Session(UUID.randomUUID().toString(), date, time, List.of(new Training.ExerciseLog(exercise, List.of(sets))));
+    }
+
+    private static Training.WorkSet set(double kg, int reps) {
+        return new Training.WorkSet(kg, reps);
+    }
+
+    private static byte[] bytes(String text) {
+        return text.getBytes(StandardCharsets.UTF_8);
+    }
+}
