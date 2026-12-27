@@ -68,11 +68,9 @@ public final class MainActivity extends Activity {
         }
         Tab initial = state == null ? Tab.CALENDAR : Tab.valueOf(state.getString("tab", Tab.CALENDAR.name()));
         switchTab(initial);
-        if (initial == Tab.SETTINGS && state != null && "version".equals(state.getString("page"))) {
-            settings.version();
-        }
+        if (initial == Tab.SETTINGS && state != null) settings.resume(state.getString("page"));
         if (initial == Tab.TRAINING && state != null) training.resume(state.getString("page"));
-        settings.checkUpdates(false);
+        settings.startUpdates();
     }
 
     private void setup() {
