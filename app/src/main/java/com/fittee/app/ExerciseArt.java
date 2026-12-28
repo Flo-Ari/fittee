@@ -10,16 +10,18 @@ import android.view.View;
 
 @SuppressLint("ViewConstructor") // Exercise illustrations are created in code with their exercise.
 final class ExerciseArt extends View {
-    private static final int OUTLINE = 0xff344d3a;
-    private static final int EQUIPMENT = 0xff81967b;
+    private final int outline;
+    private final int equipmentColor;
     private final Picture drawing = new Picture();
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-    ExerciseArt(Context context, Training.Exercise exercise) {
+    ExerciseArt(Context context, Training.Exercise exercise, boolean dark) {
         super(context);
+        outline = dark ? 0xffc0d7bd : 0xff344d3a;
+        equipmentColor = dark ? 0xff91a789 : 0xff81967b;
         line.setStrokeCap(Paint.Cap.ROUND);
         line.setStrokeJoin(Paint.Join.ROUND);
-        drawArt(drawing.beginRecording(108, 74), exercise);
+        drawArt(drawing.beginRecording(108, 74), exercise, dark ? 0xff364d3d : 0xffd7e3ca);
         drawing.endRecording();
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
@@ -33,8 +35,8 @@ final class ExerciseArt extends View {
         canvas.restore();
     }
 
-    private void drawArt(Canvas canvas, Training.Exercise exercise) {
-        fill(canvas, 54, 36, 32, 0xffd7e3ca);
+    private void drawArt(Canvas canvas, Training.Exercise exercise, int backdrop) {
+        fill(canvas, 54, 36, 32, backdrop);
         equipment(canvas, 16, 62, 92, 62);
         switch (exercise) {
             case BENCH, BARBELL_BENCH -> {
@@ -233,7 +235,7 @@ final class ExerciseArt extends View {
             equipment(canvas, 54 + grip, handY - 4, 54 + grip, handY + 4);
         }
         int shoulder = seated ? 35 : 31;
-        fill(canvas, 54, shoulder - 10, 5, OUTLINE);
+        fill(canvas, 54, shoulder - 10, 5, outline);
         body(canvas, 54, shoulder - 5, 54, shoulder, 44, shoulder + 1, 48, shoulder + 10,
                 51, shoulder + 15, 57, shoulder + 15, 60, shoulder + 10, 64, shoulder + 1, 54, shoulder);
         equipment(canvas, 50, shoulder + 5, 54, shoulder + 10, 58, shoulder + 5);
@@ -245,7 +247,7 @@ final class ExerciseArt extends View {
     }
 
     private void pose(Canvas canvas, float headX, float headY, float[] torso, float[] arm) {
-        fill(canvas, headX, headY, 4.6f, OUTLINE);
+        fill(canvas, headX, headY, 4.6f, outline);
         body(canvas, torso);
         body(canvas, arm);
     }
@@ -257,11 +259,11 @@ final class ExerciseArt extends View {
     }
 
     private void body(Canvas canvas, float... points) {
-        stroke(canvas, OUTLINE, 3.2f, points);
+        stroke(canvas, outline, 3.2f, points);
     }
 
     private void equipment(Canvas canvas, float... points) {
-        stroke(canvas, EQUIPMENT, 2f, points);
+        stroke(canvas, equipmentColor, 2f, points);
     }
 
     private void fill(Canvas canvas, float x, float y, float radius, int color) {

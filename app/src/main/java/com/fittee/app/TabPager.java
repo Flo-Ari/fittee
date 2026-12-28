@@ -92,6 +92,12 @@ final class TabPager extends FrameLayout {
         return 0;
     }
 
+    void restoreScroll(int y) {
+        if (current instanceof ViewGroup screen && screen.getChildAt(1) instanceof ScrollView scroll) {
+            scroll.post(() -> scroll.scrollTo(0, y));
+        }
+    }
+
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
         if (settle != null) return true;
