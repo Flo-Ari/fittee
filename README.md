@@ -13,6 +13,7 @@ Fittee 是一款简体中文 Android 应用，面向力量训练记录、体重�
 - 在「食物」搜索、收藏、修改份数或克数。拍照时先预览，点击「确认发送」后才向配置的服务发送照片。识别结果提供名称，热量取自选中的本地参考条目。
 - 在「设置 → 数据」通过系统文件选择器导出或恢复，也可向已安装的 Google Drive、OneDrive 分享备份或从该提供方选择。恢复前可预览记录和收藏。确认后先保存本机快照，再整体替换数据。
 - 在「设置 → 应用」查看当前版本、检查和下载更新，管理或安装已缓存的更新。应用启动会自动检查。安装包通过完整性、应用标识、版本及签名校验后，交由 Android 系统确认。
+- 在「设置 → 反馈」编辑建议。草稿保存在本机，发送成功后清空。部署反馈服务的版本会把正文发布到 [Fittee 反馈串](https://github.com/Flo-Ari/fittee/issues/5)。
 
 ### 旧记录迁移
 
@@ -46,3 +47,17 @@ python3 tools/prepare_android_update.py app/build/outputs/apk/release/app-releas
 将正式的 `v主版本.次版本.修订版本` Git 标签指向已验证的交付提交。正式 Release 发布后，`version-tags.yml` 核实远端标签、GitHub「最新正式版」、已签名 APK 和更新清单。必要时，可用同一工作流的手动运行入口补跑。
 
 按三个版本号分量的数值降序保留最近三个正式版本标签。第四及更早的远端正式版本标签才进入清理计划，其他标签照常保留。流程只操作 Git 标签，核对清理前后的 Release、上传附件以及最新正式版。若核对失败，流程用之前保存的 Git 对象恢复删除的标签。GitHub 锁定的不可变 Release 标签继续保留，并在任务日志中列明。GitHub 按标签动态生成的源码归档取决于对应 Git 标签。 [GitHub 不可变 Release](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
+
+## 反馈服务
+
+默认构建可编辑和保存草稿，发送时会显示服务暂未开通。启用前需要获准部署 HTTPS 入口，并由服务环境注入只限 `Flo-Ari/fittee` 的 GitHub 写权限凭据。可使用限于该仓库的 GitHub App 安装令牌，或仅获该仓库「Issues 读写」权限的细粒度令牌。令牌以 `FITTEE_FEEDBACK_GITHUB_TOKEN` 注入服务器进程，轮换时重启进程。 [GitHub 评论接口](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment)
+
+用 Python 3 启动中转，数据库位于服务账号独享的持久目录。
+
+```sh
+python3 tools/feedback_relay.py --database /var/lib/fittee-feedback/submissions.sqlite3
+```
+
+中转仅监听 `127.0.0.1:8765`。由获准的 HTTPS 网关将 `POST /feedback` 转发到该服务，保留 `Idempotency-Key` 和响应头 `X-Fittee-Feedback`，通过访问策略和限流限制谁可触发公开评论。单条请求上限为 64 KiB，网关应保留服务处理时间并避免缓存、自动重试或记录请求正文。用 `FITTEE_FEEDBACK_URL=https://<已部署域名>/feedback` 构建 APK。APK 中只有中转地址。仓库与 Issue 号固定在中转内。
+
+中转以持久的请求编号确认重复提交。GitHub 明确拒绝时，用户可重试。遇到超时、服务崩溃等结果不明的情况，重试会查询原请求，避免重新发表评论。运维可按 `submissions` 表的 `id`、`started_at` 和正文摘要对照反馈串。在确定对应评论已发布后将该行标记为 `sent = 1`；确认原请求未发出且已结束时才移除该行，让用户用原编号重试。

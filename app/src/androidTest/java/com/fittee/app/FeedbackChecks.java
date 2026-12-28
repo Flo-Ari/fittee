@@ -1,0 +1,132 @@
+package com.fittee.app;
+
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.TextView;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
+
+final class FeedbackChecks {
+    private static final String BODY = "  建议 🚴\n\n第二行\t \n";
+
+    static void run(Instrumentation test) throws InterruptedException {
+        Context context = test.getTargetContext();
+        var localDraft = context.getSharedPreferences("feedback", Context.MODE_PRIVATE);
+        check(context.getString(R.string.feedback_url).isEmpty(), "device test requires an unconfigured build");
+        check(localDraft.getAll().isEmpty(), "device test requires a fresh feedback store");
+        var activity = (MainActivity) test.startActivitySync(new Intent(context, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            test.runOnMainSync(() -> editorAndBack(activity));
+            verifyRetry(context);
+        } finally {
+            localDraft.edit().clear().commit();
+            test.runOnMainSync(activity::finish);
+        }
+    }
+
+    private static void editorAndBack(MainActivity activity) {
+        View root = activity.findViewById(android.R.id.content);
+        activity.switchTab(MainActivity.Tab.SETTINGS);
+        find(root, view -> "反馈".equals(String.valueOf(view.getContentDescription()))).performClick();
+        check("feedback".equals(activity.page), "settings did not open the feedback page");
+        EditText editor = (EditText) find(root, view -> view instanceof EditText);
+        check("请编辑您使用本应用的意见和建议，我会尽快更新".contentEquals(editor.getHint()), "wrong hint");
+        check(!label(root, "发送").isEnabled(), "empty editor can send");
+        editor.setText(BODY);
+        check(label(root, "发送").performClick(), "send could not be activated");
+        label(root, "反馈发送暂未开通，草稿已保留。");
+        activity.onBackPressed();
+        check("settings".equals(activity.page), "back did not return to settings");
+        activity.settings.resume("feedback");
+        check(BODY.contentEquals(((EditText) find(root, view -> view instanceof EditText)).getText()),
+                "reopening the editor changed the draft");
+    }
+
+    private static void verifyRetry(Context context) throws InterruptedException {
+        var store = context.getSharedPreferences("feedback-fixture", Context.MODE_PRIVATE);
+        store.edit().clear().commit();
+        AtomicReference<String> key = new AtomicReference<>();
+        AtomicInteger posts = new AtomicInteger();
+        CountDownLatch began = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Feedback.Transport transport = (id, body) -> {
+            check(BODY.equals(body), "feedback body was altered");
+            if (posts.incrementAndGet() == 1) {
+                key.set(id);
+                began.countDown();
+                await(release);
+                return Feedback.Result.REJECTED;
+            }
+            check(id.equals(key.get()), "retry changed the idempotency key");
+            return posts.get() == 2 ? Feedback.Result.UNKNOWN : Feedback.Result.SENT;
+        };
+        Feedback feedback = new Feedback(store, transport);
+        try {
+            feedback.saveDraft(BODY);
+            check(posts.get() == 0, "editing sent feedback");
+            feedback.send();
+            try {
+                await(began);
+                check(feedback.state() == Feedback.State.SENDING, "sending state missing");
+                feedback.send();
+                check(posts.get() == 1, "multiple sends ran together");
+            } finally {
+                release.countDown();
+            }
+            finish(feedback);
+            check(feedback.state() == Feedback.State.FAILED && BODY.equals(feedback.draft()), "rejection lost the draft");
+            feedback.send();
+            finish(feedback);
+            feedback = new Feedback(store, transport);
+            check(feedback.state() == Feedback.State.UNKNOWN && BODY.equals(feedback.draft()), "pending send did not survive reopen");
+            feedback.send();
+            finish(feedback);
+            check(posts.get() == 3 && feedback.state() == Feedback.State.SENT && feedback.draft().isEmpty(),
+                    "confirmed send did not clear the draft");
+            feedback.send();
+            check(posts.get() == 3, "an already sent draft could be submitted again");
+        } finally {
+            store.edit().clear().commit();
+        }
+    }
+
+    private static void finish(Feedback feedback) throws InterruptedException {
+        CountDownLatch completed = new CountDownLatch(1);
+        feedback.whenFinished(completed::countDown);
+        await(completed);
+    }
+
+    private static void await(CountDownLatch latch) throws InterruptedException {
+        check(latch.await(5, TimeUnit.SECONDS), "fixture timed out");
+    }
+
+    private static View label(View root, String text) {
+        return find(root, view -> view instanceof TextView label && text.contentEquals(label.getText()));
+    }
+
+    private static View find(View root, Predicate<View> test) {
+        var views = new java.util.ArrayDeque<View>();
+        views.add(root);
+        while (!views.isEmpty()) {
+            View view = views.remove();
+            if (test.test(view)) return view;
+            if (view instanceof ViewGroup group) {
+                for (int i = 0; i < group.getChildCount(); i++) views.add(group.getChildAt(i));
+            }
+        }
+        throw new AssertionError("feedback control missing");
+    }
+
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+}

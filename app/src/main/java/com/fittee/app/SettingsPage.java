@@ -55,6 +55,7 @@ final class SettingsPage {
             ui.heading(body, "偏好");
             action(body, "每周起始日", app.store.data().mondayFirst() ? "星期一" : "星期日", this::weekStart);
             action(body, "视觉服务", "配置拍照识别的服务、密钥和模型", this::visionSettings);
+            action(body, "反馈", null, this::feedback);
         });
     }
 
@@ -64,14 +65,18 @@ final class SettingsPage {
         cap.addView(ui.text(label, 16, Ui.INK, true));
         LinearLayout labels = ui.column();
         labels.addView(cap);
-        ui.note(labels, detail);
+        if (detail != null) ui.note(labels, detail);
         LinearLayout row = ui.row();
         row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
         row.addView(new Ui.Glyph(app, "chevron", Ui.MUTED), new LinearLayout.LayoutParams(ui.dp(19), ui.dp(19)));
         card.addView(row);
-        card.setContentDescription(label + "，" + detail);
+        card.setContentDescription(detail == null ? label : label + "，" + detail);
         ui.click(card, Ui.SURFACE, 16, Ui.LINE, run);
         ui.addCard(parent, card);
+    }
+
+    private void feedback() {
+        new FeedbackPage(app, ui, Feedback.forApp(app)).show(this::show);
     }
 
     private void weekStart() {
@@ -208,6 +213,7 @@ final class SettingsPage {
 
     void resume(String page) {
         if (page == null) return;
+        if (page.equals("feedback")) feedback();
         if (page.equals("snapshots")) snapshots();
         if (page.startsWith("drive/")) drive(BackupDrive.valueOf(page.substring(6)));
     }
