@@ -21,7 +21,7 @@ import java.util.function.Consumer;
 
 public final class MainActivity extends Activity {
     enum Tab {
-        CALENDAR("日历", "calendar"), TRAINING("训练", "training"),
+        CALENDAR("日历", "calendar"), TRAINING("健身", "training"),
         FOOD("食物", "food"), SETTINGS("设置", "settings");
 
         final String label;
@@ -44,7 +44,8 @@ public final class MainActivity extends Activity {
     private Runnable pageBack;
     String page;
     private LinearLayout root;
-    private LinearLayout content;
+    private TabPager pager;
+    private LinearLayout preview;
     private LinearLayout nav;
     private final ExecutorService background = Executors.newFixedThreadPool(3);
 
@@ -68,6 +69,7 @@ public final class MainActivity extends Activity {
         }
         Tab initial = state == null ? Tab.CALENDAR : Tab.valueOf(state.getString("tab", Tab.CALENDAR.name()));
         switchTab(initial);
+        training.migrateOldState();
         if (initial == Tab.SETTINGS && state != null) settings.resume(state.getString("page"));
         if (initial == Tab.TRAINING && state != null) training.resume(state.getString("page"));
         settings.startUpdates();
@@ -89,11 +91,15 @@ public final class MainActivity extends Activity {
             var sides = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             var ime = insets.getInsets(WindowInsets.Type.ime());
             view.setPadding(sides.left, sides.top, sides.right, Math.max(sides.bottom, ime.bottom));
-            nav.setVisibility(insets.isVisible(WindowInsets.Type.ime()) || store == null ? View.GONE : View.VISIBLE);
+            boolean keyboard = insets.isVisible(WindowInsets.Type.ime());
+            var gestures = insets.getInsets(WindowInsets.Type.systemGestures());
+            pager.setTouchBounds(Math.max(0, gestures.left - sides.left),
+                    Math.max(0, gestures.right - sides.right), keyboard);
+            nav.setVisibility(keyboard || store == null ? View.GONE : View.VISIBLE);
             return WindowInsets.CONSUMED;
         });
-        content = ui.column();
-        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        pager = new TabPager(this, ui);
+        root.addView(pager, new LinearLayout.LayoutParams(-1, 0, 1));
         nav = ui.row();
         nav.setVisibility(View.GONE);
         root.addView(nav, new LinearLayout.LayoutParams(-1, -2));
@@ -103,20 +109,55 @@ public final class MainActivity extends Activity {
     void switchTab(Tab next) {
         hideKeyboard();
         tab = next;
+        renderTab(next);
+        refreshNav();
+        root.requestApplyInsets();
+    }
+
+    private void renderTab(Tab next) {
         switch (next) {
             case CALENDAR -> calendar.show();
             case TRAINING -> training.library();
             case FOOD -> food.show();
             case SETTINGS -> settings.show();
         }
-        refreshNav();
-        root.requestApplyInsets();
+    }
+
+    boolean canSwipeTabs() {
+        return store != null && pageBack == null;
+    }
+
+    void afterTabGesture(Runnable action) {
+        pager.whenIdle(action);
+    }
+
+    <T extends View> T activeView(int id) {
+        return pager.activeView(id);
+    }
+
+    LinearLayout previewTab(Tab next) {
+        preview = ui.column();
+        try {
+            renderTab(next);
+            return preview;
+        } finally {
+            preview = null;
+        }
     }
 
     void screen(String id, String title, String subtitle, Runnable back, Consumer<LinearLayout> render) {
-        page = id;
-        pageBack = back;
-        content.removeAllViews();
+        screen(id, title, subtitle, back, null, render);
+    }
+
+    void screen(String id, String title, String subtitle, Runnable back, View headerAction,
+                Consumer<LinearLayout> render) {
+        boolean active = preview == null;
+        LinearLayout content = active ? ui.column() : preview;
+        int scrollY = active && id.equals(page) ? pager.scrollY() : 0;
+        if (active) {
+            page = id;
+            pageBack = back;
+        }
         LinearLayout header = ui.row();
         header.setPadding(ui.dp(16), ui.dp(8), ui.dp(19), ui.dp(7));
         if (back != null) {
@@ -137,6 +178,10 @@ public final class MainActivity extends Activity {
         labels.addView(heading);
         if (subtitle != null) labels.addView(ui.text(subtitle, 13, Ui.MUTED, false));
         header.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+        if (headerAction != null) {
+            ui.gap(header, 8);
+            header.addView(headerAction);
+        }
         content.addView(header, new LinearLayout.LayoutParams(-1, -2));
 
         ScrollView scroll = new ScrollView(this);
@@ -148,7 +193,11 @@ public final class MainActivity extends Activity {
         render.accept(body);
         scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
         content.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        body.requestFocus();
+        if (active) {
+            pager.setPage(content);
+            body.requestFocus();
+            if (scrollY > 0) scroll.post(() -> scroll.scrollTo(0, scrollY));
+        }
     }
 
     void refreshNav() {

@@ -22,6 +22,7 @@ import java.util.UUID;
 
 final class FoodPage {
     static final int CAMERA_REQUEST = 31;
+    private static final String FAVORITES = "收藏";
     private static final int NUMBER = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
     private final MainActivity app;
     private final Ui ui;
@@ -62,7 +63,7 @@ final class FoodPage {
             actions.addView(ui.button(visionBusy ? "正在识别照片…" : "拍照识食物", true, this::startCamera),
                     new LinearLayout.LayoutParams(0, -2, 1));
             ui.gap(actions, 8);
-            actions.addView(ui.button("数据来源", false, this::source));
+            actions.addView(ui.button("食物数据许可", false, this::source));
             body.addView(actions);
             if (!pendingCandidates.isEmpty()) {
                 ui.gap(body, 7);
@@ -85,9 +86,14 @@ final class FoodPage {
             filters.setHorizontalScrollBarEnabled(false);
             LinearLayout categories = ui.row();
             categories.addView(ui.chip("全部", group == null, () -> setGroup(null)));
+            ui.gap(categories, 6);
+            categories.addView(ui.chip(FAVORITES, FAVORITES.equals(group), () -> setGroup(FAVORITES)));
             for (String value : catalog.groups()) {
                 ui.gap(categories, 6);
-                categories.addView(ui.chip(value, value.equals(group), () -> setGroup(value)));
+                TextView chip = ui.chip(value, value.equals(group), () -> setGroup(value));
+                categories.addView(chip);
+                if (value.equals(group)) filters.post(() -> filters.scrollTo(
+                        Math.max(0, chip.getRight() - filters.getWidth()), 0));
             }
             filters.addView(categories);
             body.addView(filters);
@@ -110,15 +116,23 @@ final class FoodPage {
 
     private void showResults(LinearLayout target) {
         target.removeAllViews();
-        var results = catalog.search(query, group);
+        boolean onlyFavorites = FAVORITES.equals(group);
+        var results = catalog.search(query, onlyFavorites ? null : group);
+        if (onlyFavorites) {
+            var favorites = app.store.data().favoriteFoods();
+            results.removeIf(food -> !favorites.contains(food.name()));
+        }
         if (results.isEmpty()) ui.note(target, "没有找到食物。试试简称，或切换到全部分类。");
         for (FoodCatalog.Food food : results) {
             LinearLayout card = ui.card();
             LinearLayout row = ui.row();
-            row.addView(ui.text(food.name(), 16, Ui.INK, true), new LinearLayout.LayoutParams(0, -2, 1));
-            row.addView(ui.text(food.kcalPer100() + " kcal / 100 g", 13, Ui.FOREST, true));
+            LinearLayout labels = ui.column();
+            labels.addView(ui.text(food.name(), 16, Ui.INK, true));
+            ui.note(labels, "1" + food.portion() + " ≈ " + Ui.number(food.grams()) + " g");
+            labels.addView(ui.text(food.kcalPer100() + " kcal / 100 g", 13, Ui.FOREST, true));
+            row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+            row.addView(favorite(food, onlyFavorites ? () -> showResults(target) : null));
             card.addView(row);
-            ui.note(card, "1" + food.portion() + " ≈ " + Ui.number(food.grams()) + " g");
             ui.click(card, Ui.SURFACE, 16, Ui.LINE, () -> {
                 app.hideKeyboard();
                 detail(food, candidate);
@@ -127,8 +141,28 @@ final class FoodPage {
         }
     }
 
+    private TextView favorite(FoodCatalog.Food food, Runnable changed) {
+        TextView star = ui.chip("", false, () -> {});
+        star.setTextSize(24);
+        updateFavorite(star, food);
+        star.setOnClickListener(view -> {
+            if (app.save(app.store.data().toggleFood(food.name()))) {
+                updateFavorite(star, food);
+                if (changed != null) changed.run();
+            }
+        });
+        return star;
+    }
+
+    private void updateFavorite(TextView star, FoodCatalog.Food food) {
+        boolean active = app.store.data().favoriteFoods().contains(food.name());
+        star.setText(active ? "★" : "☆");
+        star.setSelected(active);
+        star.setContentDescription((active ? "取消收藏 " : "收藏 ") + food.name());
+    }
+
     private void detail(FoodCatalog.Food food, String recognized) {
-        app.screen("foodDetail", food.name(), food.group(), this::show, body -> {
+        app.screen("foodDetail", food.name(), food.group(), this::show, favorite(food, null), body -> {
             LinearLayout calculator = ui.card();
             if (recognized != null) {
                 ui.note(calculator, "识别候选 · " + recognized + "\n估算依据 · " + food.name());
@@ -180,10 +214,6 @@ final class FoodPage {
                 }
             });
             ui.addCard(body, calculator);
-            ui.note(body, food.source().contains(";") ? "来源 · Fittee 示例配方，按 USDA SR28 原料及成品重量估算。"
-                    : "来源 · USDA SR28，食物编号 " + food.source() + "。常用份量为本地参考。" );
-            ui.gap(body, 8);
-            body.addView(ui.button("数据来源与许可", false, this::source));
         });
     }
 
@@ -195,7 +225,7 @@ final class FoodPage {
         new AlertDialog.Builder(app).setTitle("食物数据来源与许可")
                 .setMessage("热量参考来自 USDA Agricultural Research Service 的 Standard Reference Release 28（SR28）。"
                         + "FoodData Central 将数据按 CC0 1.0 发布，可再分发。\n\n"
-                        + "中文名称、搜索词、常用份量和示例配方由 Fittee 整理。标记「配方」的食物依据原料和成品重量计算。"
+                        + "中文名称、搜索词、常用份量和示例配方由 Fittee 整理。配方依据原料和成品重量计算。"
                         + "不同食材、品牌和做法会有差异。\n\nhttps://fdc.nal.usda.gov/download-datasets/")
                 .setPositiveButton("好", null).show();
     }

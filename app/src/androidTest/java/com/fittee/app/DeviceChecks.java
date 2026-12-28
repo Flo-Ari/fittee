@@ -4,6 +4,12 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -30,7 +36,10 @@ public final class DeviceChecks extends Instrumentation {
     @Override public void onStart() {
         Bundle report = new Bundle();
         try {
-            if (options.containsKey("updateFixture")) {
+            if (options.containsKey("ux")) {
+                testNavigationAndDraftMigration();
+                report.putString("stream", "\nDrag tracking, snap/fling, cancel, bounds, nested gestures and legacy draft passed.\n");
+            } else if (options.containsKey("updateFixture")) {
                 openUpdateFixture();
                 report.putString("stream", "\nClosed the verified update UI fixture.\n");
             } else if (options.containsKey("visionFixture")) {
@@ -46,6 +55,132 @@ public final class DeviceChecks extends Instrumentation {
             report.putString("stream", "\nFittee device check failed: " + error + "\n");
             finish(Activity.RESULT_CANCELED, report);
         }
+    }
+
+    private void testNavigationAndDraftMigration() throws Exception {
+        var activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        LinearLayout root = (LinearLayout) ((android.view.ViewGroup) activity.findViewById(android.R.id.content)).getChildAt(0);
+        TabPager pages = (TabPager) root.getChildAt(0);
+        LinearLayout tabs = (LinearLayout) root.getChildAt(1);
+        int[] origin = new int[2];
+        runOnMainSync(() -> pages.getLocationOnScreen(origin));
+        float width = pages.getWidth();
+        float y = origin[1] + new Ui(activity).dp(27);
+        float middle = origin[0] + width * .64f;
+
+        long down = pointer(0, MotionEvent.ACTION_DOWN, middle, y);
+        pointer(down, MotionEvent.ACTION_MOVE, middle - width * .12f, y);
+        runOnMainSync(() -> {
+            assertTrue(pages.getChildCount() == 2, "adjacent page is missing during the drag");
+            View current = pages.getChildAt(1);
+            assertTrue(Math.abs(current.getTranslationX() + width * .12f) < 3, "active page did not follow the finger");
+            assertTrue(activity.tab == MainActivity.Tab.CALENDAR && tabs.getChildAt(0).isSelected(),
+                    "navigation changed before settling");
+        });
+        SystemClock.sleep(130);
+        pointer(down, MotionEvent.ACTION_UP, middle - width * .12f, y);
+        expectTab(activity, tabs, MainActivity.Tab.CALENDAR);
+
+        down = pointer(0, MotionEvent.ACTION_DOWN, middle, y);
+        pointer(down, MotionEvent.ACTION_MOVE, middle - width * .35f, y);
+        pointer(down, MotionEvent.ACTION_CANCEL, middle - width * .35f, y);
+        expectTab(activity, tabs, MainActivity.Tab.CALENDAR);
+        slowSwipe(middle, middle - width * .37f, y);
+        expectTab(activity, tabs, MainActivity.Tab.TRAINING);
+
+        down = SystemClock.uptimeMillis() - 80;
+        pointerAt(down, down, MotionEvent.ACTION_DOWN, middle, y);
+        pointerAt(down, down + 14, MotionEvent.ACTION_MOVE, middle - width * .045f, y);
+        pointerAt(down, down + 28, MotionEvent.ACTION_MOVE, middle - width * .09f, y);
+        pointerAt(down, down + 42, MotionEvent.ACTION_MOVE, middle - width * .135f, y);
+        pointerAt(down, down + 56, MotionEvent.ACTION_UP, middle - width * .18f, y);
+        expectTab(activity, tabs, MainActivity.Tab.FOOD);
+        slowSwipe(middle, middle - width * .37f, y);
+        expectTab(activity, tabs, MainActivity.Tab.SETTINGS);
+        slowSwipe(middle, middle - width * .37f, y);
+        expectTab(activity, tabs, MainActivity.Tab.SETTINGS);
+        slowSwipe(origin[0] + width * .33f, origin[0] + width * .74f, y);
+        expectTab(activity, tabs, MainActivity.Tab.FOOD);
+
+        runOnMainSync(() -> activity.switchTab(MainActivity.Tab.TRAINING));
+        float lower = origin[1] + pages.getHeight() * .75f;
+        down = pointer(0, MotionEvent.ACTION_DOWN, middle, lower);
+        pointer(down, MotionEvent.ACTION_MOVE, middle - width * .04f, lower - 100);
+        pointer(down, MotionEvent.ACTION_MOVE, middle - width * .04f, lower - 410);
+        pointer(down, MotionEvent.ACTION_UP, middle - width * .04f, lower - 460);
+        expectTab(activity, tabs, MainActivity.Tab.TRAINING);
+        runOnMainSync(() -> assertTrue(((ScrollView) ((LinearLayout) pages.getChildAt(0)).getChildAt(1))
+                .getScrollY() > 0, "training list did not scroll"));
+
+        runOnMainSync(() -> activity.switchTab(MainActivity.Tab.CALENDAR));
+        String monthBefore = activityState(activity).getString("month");
+        slowSwipe(middle, middle - width * .37f, origin[1] + new Ui(activity).dp(170));
+        expectTab(activity, tabs, MainActivity.Tab.CALENDAR);
+        assertTrue(!monthBefore.equals(activityState(activity).getString("month")), "month swipe did not reach the calendar");
+
+        Backup.Data original = activity.store.data();
+        try {
+            runOnMainSync(() -> {
+                Bundle legacy = new Bundle();
+                legacy.putString("draftDate", "2026-02-09");
+                legacy.putStringArray("draftExercises", new String[]{"LAT_PULLDOWN", "PULLUP"});
+                legacy.putDoubleArray("draftKg-LAT_PULLDOWN", new double[]{40, 50});
+                legacy.putIntArray("draftReps-LAT_PULLDOWN", new int[]{10, 6});
+                legacy.putDoubleArray("draftKg-PULLUP", new double[]{});
+                legacy.putIntArray("draftReps-PULLUP", new int[]{});
+                var ui = new Ui(activity);
+                new TrainingPage(activity, ui, legacy).migrateOldState();
+                new TrainingPage(activity, ui, legacy).migrateOldState();
+            });
+            var sessions = activity.store.data().sessions();
+            assertTrue(sessions.size() == original.sessions().size() + 1, "legacy groups missing or duplicated");
+            var migrated = sessions.get(sessions.size() - 1);
+            assertTrue(migrated.setCount() == 2 && migrated.exercises().size() == 1
+                    && migrated.exercises().get(0).exercise() == Training.Exercise.LAT_PULLDOWN
+                    && migrated.start() == null, "legacy migration changed completed groups or invented data");
+        } finally {
+            activity.store.save(original);
+            runOnMainSync(activity::finish);
+        }
+    }
+
+    private Bundle activityState(MainActivity activity) {
+        Bundle bundle = new Bundle();
+        runOnMainSync(() -> activity.calendar.saveState(bundle));
+        return bundle;
+    }
+
+    private long pointer(long down, int action, float x, float y) {
+        long time = SystemClock.uptimeMillis();
+        if (down == 0) down = time;
+        pointerAt(down, time, action, x, y);
+        return down;
+    }
+
+    private void pointerAt(long down, long time, int action, float x, float y) {
+        MotionEvent event = MotionEvent.obtain(down, time, action, x, y, 0);
+        event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try {
+            sendPointerSync(event);
+        } finally {
+            event.recycle();
+        }
+    }
+
+    private void slowSwipe(float from, float to, float y) {
+        long down = pointer(0, MotionEvent.ACTION_DOWN, from, y);
+        pointer(down, MotionEvent.ACTION_MOVE, (from + to) / 2, y);
+        SystemClock.sleep(70);
+        pointer(down, MotionEvent.ACTION_MOVE, to, y);
+        SystemClock.sleep(100);
+        pointer(down, MotionEvent.ACTION_UP, to, y);
+    }
+
+    private void expectTab(MainActivity activity, LinearLayout tabs, MainActivity.Tab expected) {
+        SystemClock.sleep(250);
+        runOnMainSync(() -> assertTrue(activity.tab == expected && tabs.getChildAt(expected.ordinal()).isSelected(),
+                "expected tab " + expected + ", reached " + activity.tab));
     }
 
     private void openVisionFixture() throws Exception {

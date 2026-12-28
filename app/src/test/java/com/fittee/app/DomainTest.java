@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,8 +40,9 @@ public class DomainTest {
         var future = session(DATE.plusDays(1), 1, BENCH, set(90, 1));
         var history = Training.history(List.of(future, sameDay, old), BENCH);
         assertEquals(List.of(set(60, 9), set(65, 3), set(90, 1)), history.stream().map(Training.History::heaviest).toList());
-        assertEquals(sameDay, Training.previous(List.of(future, sameDay, old), BENCH, DATE).session());
-        assertNull(Training.previous(List.of(old), PULLUP, DATE));
+        assertEquals(sameDay, Training.previous(List.of(future, sameDay, old), BENCH, DATE, null).session());
+        assertEquals(old, Training.previous(List.of(future, sameDay, old), BENCH, DATE, sameDay.id()).session());
+        assertNull(Training.previous(List.of(old), PULLUP, DATE, null));
     }
 
     @Test public void bodyweightTrendKeepsIndependentSeries() {
@@ -62,7 +64,7 @@ public class DomainTest {
         byte[] backup = Backup.encode(data);
         assertEquals(data, Backup.decode(backup));
         JSONObject original = Backup.object(Backup.utf8(backup));
-        var wrongVersion = new JSONObject(original.toString()).put("version", 2);
+        var wrongVersion = new JSONObject(original.toString()).put("version", 3);
         assertThrows(JSONException.class, () -> Backup.decode(bytes(wrongVersion.toString())));
         var duplicateDay = new JSONObject(original.toString());
         duplicateDay.getJSONArray("days").put(duplicateDay.getJSONArray("days").get(0));
@@ -77,6 +79,65 @@ public class DomainTest {
         assertThrows(JSONException.class, () -> Backup.decode(bytes(original + " trailing")));
         assertThrows(JSONException.class, () -> Backup.decode(new byte[]{(byte) 0xFF}));
         assertThrows(IOException.class, () -> Backup.read(new ByteArrayInputStream(backup), 1));
+    }
+
+    @Test public void versionOneRetainsOldExerciseAndArmIds() throws Exception {
+        Backup.Data original = Backup.Data.empty().withDay(DATE, new Backup.Day(69.3, Set.of(Training.Part.ARMS)))
+                .withSession(session(DATE, 1, Training.Exercise.LAT_PULLDOWN, set(42, 8)))
+                .withSession(session(DATE, 2, PULLUP, set(0, 12)))
+                .withSession(session(DATE, 3, Training.Exercise.SHOULDER_PRESS, set(25, 7)))
+                .withSession(session(DATE, 4, BENCH, set(32, 6)));
+        JSONObject old = Backup.object(Backup.utf8(Backup.encode(original)));
+        old.put("version", 1);
+        old.remove("favorites");
+        Backup.Data migrated = Backup.decode(bytes(old.toString()));
+        assertEquals(original, migrated);
+        assertEquals(migrated, Backup.decode(Backup.encode(migrated)));
+        assertTrue(Training.history(migrated.sessions(), Training.Exercise.LAT_OVERHAND).isEmpty());
+        assertEquals(set(42, 8), Training.history(migrated.sessions(), Training.Exercise.LAT_PULLDOWN).get(0).heaviest());
+        assertEquals(Set.of(Training.Part.ARMS), migrated.days().get(DATE).parts());
+        assertNull(migrated.sessions().get(0).start());
+    }
+
+    @Test public void timedRecordsAndFavoritesSurviveRestoreAndUnrelatedEdits() throws Exception {
+        var duration = new Training.TimedSet(125);
+        var cardio = new Training.Session(UUID.randomUUID().toString(), DATE, 7,
+                LocalTime.of(23, 50), LocalTime.of(0, 20), List.of(
+                new Training.ExerciseLog(Training.Exercise.HANG, List.of(duration)),
+                new Training.ExerciseLog(Training.Exercise.ELLIPTICAL, List.of(new Training.TimedSet(780))),
+                new Training.ExerciseLog(Training.Exercise.INCLINE_WALK, List.of(
+                        new Training.InclineSet(10, 4, duration), new Training.InclineSet(12, 4, duration)))));
+        var original = Backup.Data.empty().toggleFood("米饭（熟）").toggleExercise(Training.Exercise.HANG)
+                .withWeekStart(false).withSession(cardio).withSession(cardio)
+                .withDay(DATE, new Backup.Day(70d, Set.of(Training.Part.BICEPS)));
+        var restored = Backup.decode(Backup.encode(original));
+        assertEquals(original, restored);
+        assertEquals(1, restored.sessions().size());
+        assertTrue(restored.sessions().get(0).overnight());
+        assertEquals(Set.of("米饭（熟）"), restored.favoriteFoods());
+        assertEquals(Set.of(Training.Exercise.HANG), restored.favoriteExercises());
+        assertEquals(restored.favoriteFoods(), restored.withoutSession(cardio.id()).favoriteFoods());
+        assertThrows(IllegalArgumentException.class, () -> new Training.ExerciseLog(Training.Exercise.HANG, List.of(set(1, 1))));
+    }
+
+    @Test public void inclineTrendUsesIndependentGradeAndSpeedAndLongestSetInEachSession() {
+        var incline = Training.Exercise.INCLINE_WALK;
+        var first = new Training.Session(UUID.randomUUID().toString(), DATE, 1, List.of(
+                new Training.ExerciseLog(incline, List.of(
+                        slope(10, 3.5, 120), slope(10, 3.5, 300), slope(10, 4, 240)))));
+        var second = new Training.Session(UUID.randomUUID().toString(), DATE.plusDays(1), 2, List.of(
+                new Training.ExerciseLog(incline, List.of(slope(10, 3.5, 180), slope(12, 3.5, 600)))));
+        TrendView.Chart chart = TrendView.charts(incline, Training.history(List.of(second, first), incline)).get(0);
+        assertEquals("爬坡时间（分钟）", chart.label());
+        assertEquals(List.of(DATE, DATE.plusDays(1)), chart.dates());
+        assertEquals(3, chart.series().size());
+        assertEquals(List.of(new TrendView.Point(0, 5), new TrendView.Point(1, 3)), chart.series().get(0).points());
+        assertEquals(List.of(new TrendView.Point(0, 4)), chart.series().get(1).points());
+        assertEquals(List.of(new TrendView.Point(1, 10)), chart.series().get(2).points());
+    }
+
+    private static Training.InclineSet slope(double grade, double speed, int seconds) {
+        return new Training.InclineSet(grade, speed, new Training.TimedSet(seconds));
     }
 
     @Test public void restoreKeepsOldDataOnWriteFailureAndSnapshotsCanBeRestored() throws Exception {
@@ -148,7 +209,8 @@ public class DomainTest {
     }
 
     private static Training.Session session(LocalDate date, long time, Training.Exercise exercise, Training.WorkSet... sets) {
-        return new Training.Session(UUID.randomUUID().toString(), date, time, List.of(new Training.ExerciseLog(exercise, List.of(sets))));
+        return new Training.Session(UUID.randomUUID().toString(), date, time,
+                List.of(new Training.ExerciseLog(exercise, List.<Training.SetRecord>of(sets))));
     }
 
     private static Training.WorkSet set(double kg, int reps) {
