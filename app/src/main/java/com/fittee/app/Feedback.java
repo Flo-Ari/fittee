@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 
 import org.json.JSONObject;
 
+import java.io.IOException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
@@ -15,7 +16,7 @@ final class Feedback {
     static final int MAX_LENGTH = 10_000;
 
     enum State { IDLE, SENDING, UNAVAILABLE, FAILED, UNKNOWN, SAVE_FAILED, SENT }
-    enum Result { SENT, REJECTED, UNKNOWN }
+    enum Result { SENT, REJECTED, UNREACHED, UNKNOWN }
 
     interface Transport {
         Result post(String id, String body) throws Exception;
@@ -67,6 +68,7 @@ final class Feedback {
         }
         String previousId = store.getString("id", null);
         String id = previousId == null ? UUID.randomUUID().toString() : previousId;
+        boolean wasPending = store.getBoolean("pending", false);
         // Persist the key and exact draft before any request, including across process death.
         if (!store.edit().putString("id", id).putBoolean("pending", true).commit()) {
             outcome = State.SAVE_FAILED;
@@ -79,7 +81,7 @@ final class Feedback {
             } catch (Exception failure) {
                 result = Result.UNKNOWN;
             }
-            finish(result);
+            finish(result, wasPending);
         });
     }
 
@@ -88,7 +90,8 @@ final class Feedback {
         else active.thenRun(action);
     }
 
-    private synchronized void finish(Result result) {
+    private synchronized void finish(Result result, boolean wasPending) {
+        if (result == Result.UNREACHED) result = wasPending ? Result.UNKNOWN : Result.REJECTED;
         switch (result) {
             case SENT -> {
                 store.edit().clear().apply();
@@ -115,6 +118,12 @@ final class Feedback {
             request.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             request.setRequestProperty("Idempotency-Key", id);
             request.setFixedLengthStreamingMode(bytes.length);
+            try {
+                request.connect();
+            } catch (IOException unavailable) {
+                // A failure before providing a request body cannot publish a comment.
+                return Result.UNREACHED;
+            }
             try (var output = request.getOutputStream()) {
                 output.write(bytes);
             }

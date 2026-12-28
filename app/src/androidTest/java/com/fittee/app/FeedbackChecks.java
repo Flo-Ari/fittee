@@ -67,7 +67,11 @@ final class FeedbackChecks {
                 return Feedback.Result.REJECTED;
             }
             check(id.equals(key.get()), "retry changed the idempotency key");
-            return posts.get() == 2 ? Feedback.Result.UNKNOWN : Feedback.Result.SENT;
+            return switch (posts.get()) {
+                case 2 -> Feedback.Result.UNKNOWN;
+                case 3 -> Feedback.Result.UNREACHED;
+                default -> Feedback.Result.SENT;
+            };
         };
         Feedback feedback = new Feedback(store, transport);
         try {
@@ -90,10 +94,14 @@ final class FeedbackChecks {
             check(feedback.state() == Feedback.State.UNKNOWN && BODY.equals(feedback.draft()), "pending send did not survive reopen");
             feedback.send();
             finish(feedback);
-            check(posts.get() == 3 && feedback.state() == Feedback.State.SENT && feedback.draft().isEmpty(),
+            check(feedback.state() == Feedback.State.UNKNOWN && BODY.equals(feedback.draft()),
+                    "connection failure forgot an earlier pending send");
+            feedback.send();
+            finish(feedback);
+            check(posts.get() == 4 && feedback.state() == Feedback.State.SENT && feedback.draft().isEmpty(),
                     "confirmed send did not clear the draft");
             feedback.send();
-            check(posts.get() == 3, "an already sent draft could be submitted again");
+            check(posts.get() == 4, "an already sent draft could be submitted again");
         } finally {
             store.edit().clear().commit();
         }
