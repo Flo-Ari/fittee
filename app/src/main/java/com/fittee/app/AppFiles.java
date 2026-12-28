@@ -15,6 +15,7 @@ import java.io.FileNotFoundException;
 public final class AppFiles extends ContentProvider {
     static final String PHOTO = "photo";
     static final String UPDATE = "update";
+    static final String BACKUP = "backup-share";
 
     static Uri uri(Context context, String kind, String name) {
         return new Uri.Builder().scheme("content").authority(context.getPackageName() + ".files")
@@ -24,7 +25,8 @@ public final class AppFiles extends ContentProvider {
     static File file(Context context, String kind, String name) {
         boolean photo = PHOTO.equals(kind) && name.matches("[0-9a-f-]{36}\\.jpg");
         boolean update = UPDATE.equals(kind) && name.matches("fittee-[0-9]+-[a-f0-9]{16}\\.apk");
-        if (!photo && !update) throw new IllegalArgumentException("未知的应用文件");
+        boolean backup = BACKUP.equals(kind) && name.matches("Fittee-[0-9-]{10}-[0-9a-f-]{36}\\.json");
+        if (!photo && !update && !backup) throw new IllegalArgumentException("未知的应用文件");
         return new File(new File(context.getCacheDir(), kind), name);
     }
 
@@ -41,12 +43,15 @@ public final class AppFiles extends ContentProvider {
     @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         File file = resolve(uri);
         if (!file.isFile()) throw new FileNotFoundException();
-        if (UPDATE.equals(uri.getPathSegments().get(0)) && !"r".equals(mode)) throw new FileNotFoundException();
+        if (!PHOTO.equals(uri.getPathSegments().get(0)) && !"r".equals(mode)) throw new FileNotFoundException();
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode));
     }
 
     @Override public String getType(Uri uri) {
-        return resolve(uri).getName().endsWith(".jpg") ? "image/jpeg" : "application/vnd.android.package-archive";
+        String name = resolve(uri).getName();
+        if (name.endsWith(".jpg")) return "image/jpeg";
+        if (name.endsWith(".json")) return "application/json";
+        return "application/vnd.android.package-archive";
     }
 
     @Override public Cursor query(Uri uri, String[] projection, String selection, String[] args, String order) {

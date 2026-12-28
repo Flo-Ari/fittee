@@ -21,10 +21,12 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.IntConsumer;
 
 import javax.net.ssl.HttpsURLConnection;
 
 final class Updates {
+    private static final Object CACHE_LOCK = new Object();
     private static final String REPO = "Flo-Ari/fittee";
     private static final URI LATEST = URI.create("https://api.github.com/repos/" + REPO + "/releases/latest");
     private static final String MANIFEST = "android-update.json";
@@ -108,7 +110,54 @@ final class Updates {
         return new Manifest(tag, version, code, applicationId, hash, size);
     }
 
-    File download(Release release) throws Exception {
+    Manifest readCache() throws Exception {
+        synchronized (CACHE_LOCK) {
+            if (!cacheIndex().isFile()) return null;
+            try (var input = new FileInputStream(cacheIndex())) {
+                JSONObject json = Backup.object(Backup.utf8(Backup.read(input, MAX_JSON)));
+                Manifest manifest = parse(json, Backup.string(json.get("tag")), context.getPackageName());
+                validateApk(cached(manifest), manifest);
+                return manifest;
+            } catch (Exception invalid) {
+                clearCache();
+                return null;
+            }
+        }
+    }
+
+    void clearCache() throws IOException {
+        synchronized (CACHE_LOCK) {
+            Files.deleteIfExists(cacheIndex().toPath());
+            pruneCache(null);
+        }
+    }
+
+    private File cacheIndex() {
+        return new File(new File(context.getCacheDir(), AppFiles.UPDATE), "manifest.json");
+    }
+
+    private void pruneCache(File keep) {
+        File[] files = cacheIndex().getParentFile().listFiles();
+        if (files == null) return;
+        for (File file : files) {
+            if (file.getName().endsWith(".apk") && !file.equals(keep)) file.delete();
+        }
+    }
+
+    void download(Release release, IntConsumer progress) throws Exception {
+        synchronized (CACHE_LOCK) {
+            Manifest manifest = release.manifest();
+            File apk = downloadApk(release, progress);
+            JSONObject metadata = new JSONObject().put("schemaVersion", 1).put("tag", manifest.tag())
+                    .put("version", manifest.version()).put("versionCode", manifest.versionCode())
+                    .put("applicationId", manifest.applicationId()).put("asset", APK)
+                    .put("sha256", manifest.sha256()).put("size", manifest.size());
+            LocalStore.write(cacheIndex(), metadata.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            pruneCache(apk);
+        }
+    }
+
+    private File downloadApk(Release release, IntConsumer progress) throws Exception {
         Manifest manifest = release.manifest();
         File apk = cached(manifest);
         if (apk.isFile()) {
@@ -126,11 +175,17 @@ final class Updates {
             HttpsURLConnection source = assetConnection(release.download());
             try (var input = source.getInputStream(); var output = new FileOutputStream(temporary)) {
                 long total = 0;
+                int reported = -1;
                 byte[] buffer = new byte[64 * 1024];
                 for (int count; (count = input.read(buffer)) != -1; ) {
                     total += count;
                     if (total > manifest.size()) throw new IOException("APK 大小校验失败");
                     output.write(buffer, 0, count);
+                    int percent = (int) (total * 100 / manifest.size());
+                    if (percent != reported) {
+                        progress.accept(percent);
+                        reported = percent;
+                    }
                 }
                 output.getFD().sync();
             } finally {
