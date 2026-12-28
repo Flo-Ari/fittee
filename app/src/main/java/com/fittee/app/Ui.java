@@ -24,20 +24,25 @@ import java.util.Locale;
 import java.util.function.Consumer;
 
 final class Ui {
-    static final int PAPER = 0xfff5f4ed;
-    static final int SURFACE = 0xfffffff9;
-    static final int INK = 0xff172b22;
-    static final int MUTED = 0xff506459;
-    static final int FOREST = 0xff294436;
-    static final int SAGE = 0xffe5ebdc;
-    static final int LINE = 0xffdbe1d4;
-    static final int CITRON = 0xffe1ecaa;
-    static final int RUST = 0xffac3a35;
-
+    final boolean dark;
+    final int paper, surface, ink, muted, forest, sage, line, citron, rust, accent;
     private final Context context;
 
     Ui(Context context) {
         this.context = context;
+        var light = new android.util.TypedValue();
+        context.getTheme().resolveAttribute(android.R.attr.isLightTheme, light, true);
+        dark = light.data == 0;
+        paper = dark ? 0xff121915 : 0xfff5f4ed;
+        surface = dark ? 0xff202a24 : 0xfffffff9;
+        ink = dark ? 0xffeff6ec : 0xff172b22;
+        muted = dark ? 0xffb4c5b9 : 0xff506459;
+        forest = dark ? 0xff40664f : 0xff294436;
+        sage = dark ? 0xff2c3c32 : 0xffe5ebdc;
+        line = dark ? 0xff425448 : 0xffdbe1d4;
+        citron = 0xffe1ecaa;
+        rust = dark ? 0xffffa79e : 0xffac3a35;
+        accent = dark ? 0xffa8d7ac : forest;
     }
 
     int dp(float value) {
@@ -84,13 +89,14 @@ final class Ui {
     }
 
     void click(View view, int background, int radius, int stroke, Runnable action) {
-        view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x334e7456), shape(background, radius, stroke), null));
+        int ripple = dark ? 0x33a8d7ac : 0x334e7456;
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), shape(background, radius, stroke), null));
         view.setOnClickListener(ignored -> action.run());
         view.setFocusable(true);
     }
 
     TextView button(String value, boolean primary, Runnable action) {
-        return button(value, primary ? FOREST : SAGE, primary ? Color.WHITE : INK, action);
+        return button(value, primary ? forest : sage, primary ? Color.WHITE : ink, action);
     }
 
     TextView button(String value, int bg, int color, Runnable action) {
@@ -103,18 +109,18 @@ final class Ui {
     }
 
     TextView chip(String value, boolean active, Runnable action) {
-        TextView view = text(value, 13, active ? Color.WHITE : INK, true);
+        TextView view = text(value, 13, active ? Color.WHITE : ink, true);
         view.setMinHeight(dp(44));
         view.setGravity(Gravity.CENTER);
         pad(view, 12, 6);
-        click(view, active ? FOREST : SURFACE, 14, active ? 0 : LINE, action);
+        click(view, active ? forest : surface, 14, active ? 0 : line, action);
         view.setSelected(active);
         return view;
     }
 
     LinearLayout card() {
         LinearLayout card = column();
-        card.setBackground(shape(SURFACE, 16, LINE));
+        card.setBackground(shape(surface, 16, line));
         pad(card, 15, 14);
         return card;
     }
@@ -125,12 +131,12 @@ final class Ui {
     }
 
     void heading(LinearLayout parent, String value) {
-        parent.addView(text(value, 19, INK, true));
+        parent.addView(text(value, 19, ink, true));
         gap(parent, 8);
     }
 
     void note(LinearLayout parent, String value) {
-        TextView note = text(value, 14, MUTED, false);
+        TextView note = text(value, 14, muted, false);
         note.setLineSpacing(dp(3), 1f);
         parent.addView(note);
     }
@@ -138,12 +144,12 @@ final class Ui {
     EditText field(String hint, String value, int type, int maxLength) {
         EditText field = new EditText(context);
         field.setTextSize(16);
-        field.setTextColor(INK);
-        field.setHintTextColor(MUTED);
+        field.setTextColor(ink);
+        field.setHintTextColor(muted);
         field.setSingleLine(true);
         field.setInputType(type);
         field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(maxLength)});
-        field.setBackground(shape(SURFACE, 10, LINE));
+        field.setBackground(shape(surface, 10, line));
         field.setMinHeight(dp(49));
         pad(field, 11, 8);
         field.setHint(hint);

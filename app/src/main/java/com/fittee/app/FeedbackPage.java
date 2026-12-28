@@ -41,7 +41,7 @@ final class FeedbackPage {
                 refresh();
             });
             body.addView(send);
-            status = ui.text("", 14, editor.getCurrentHintTextColor(), false);
+            status = ui.text("", 14, ui.muted, false);
             status.setPadding(0, ui.dp(8), 0, 0);
             status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             body.addView(status);

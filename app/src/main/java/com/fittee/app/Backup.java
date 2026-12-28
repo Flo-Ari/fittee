@@ -26,12 +26,17 @@ import java.util.UUID;
 final class Backup {
     static final int MAX_BYTES = 12 * 1024 * 1024;
 
-    record Day(Double weight, Set<Training.Part> parts) {
+    record Day(Double weight, Set<Training.Part> parts, boolean manualParts) {
         Day {
             if (weight != null && (!Double.isFinite(weight) || weight < 1 || weight > 700)) {
                 throw new IllegalArgumentException("体重须为 1–700 kg");
             }
             parts = Set.copyOf(parts);
+            if (!manualParts && !parts.isEmpty()) throw new IllegalArgumentException("自动部位不能写入日历");
+        }
+
+        Day(Double weight, Set<Training.Part> parts) {
+            this(weight, parts, !parts.isEmpty());
         }
     }
 
@@ -54,9 +59,24 @@ final class Backup {
 
         Data withDay(LocalDate date, Day day) {
             Map<LocalDate, Day> updated = new TreeMap<>(days);
-            if (day.weight() == null && day.parts().isEmpty()) updated.remove(date);
+            if (day.weight() == null && !day.manualParts()) updated.remove(date);
             else updated.put(date, day);
             return new Data(updated, sessions, mondayFirst, favoriteFoods, favoriteExercises);
+        }
+
+        Map<LocalDate, Set<Training.Part>> partsByDate() {
+            Map<LocalDate, Set<Training.Part>> result = new TreeMap<>();
+            for (Training.Session session : sessions) {
+                Day day = days.get(session.date());
+                if (day != null && day.manualParts()) continue;
+                Set<Training.Part> parts = result.computeIfAbsent(session.date(),
+                        date -> EnumSet.noneOf(Training.Part.class));
+                for (Training.ExerciseLog log : session.exercises()) parts.addAll(log.exercise().parts);
+            }
+            days.forEach((date, day) -> {
+                if (day.manualParts()) result.put(date, day.parts());
+            });
+            return result;
         }
 
         Data withSession(Training.Session session) {
@@ -106,7 +126,7 @@ final class Backup {
             }
             days.put(new JSONObject().put("date", entry.getKey().toString())
                     .put("weightKg", day.weight() == null ? JSONObject.NULL : day.weight())
-                    .put("parts", parts));
+                    .put("parts", parts).put("manualParts", day.manualParts()));
         }
         JSONArray sessions = new JSONArray();
         for (var session : data.sessions()) {
@@ -134,7 +154,7 @@ final class Backup {
         for (Training.Exercise exercise : Training.Exercise.values()) {
             if (data.favoriteExercises().contains(exercise)) exercises.put(exercise.name());
         }
-        return new JSONObject().put("format", "fittee-backup").put("version", 2)
+        return new JSONObject().put("format", "fittee-backup").put("version", 3)
                 .put("days", days).put("sessions", sessions)
                 .put("favorites", new JSONObject().put("foods", new JSONArray(new TreeSet<>(data.favoriteFoods())))
                         .put("exercises", exercises))
@@ -148,7 +168,7 @@ final class Backup {
             JSONObject json = object(utf8(bytes));
             if (!"fittee-backup".equals(json.get("format"))) throw new JSONException("这不是 Fittee 备份");
             long version = integer(json, "version");
-            if (version != 1 && version != 2) throw new JSONException("此版本无法恢复该备份格式");
+            if (version < 1 || version > 3) throw new JSONException("此版本无法恢复该备份格式");
             Map<LocalDate, Day> days = new TreeMap<>();
             JSONArray dayRows = json.getJSONArray("days");
             for (int i = 0; i < dayRows.length(); i++) {
@@ -161,7 +181,9 @@ final class Backup {
                     require(parts.add(Training.Part.valueOf(string(items.get(j)))));
                 }
                 Double kg = weight == JSONObject.NULL ? null : decimal(weight);
-                require(days.put(date, new Day(kg, parts)) == null);
+                Object manual = version >= 3 ? row.get("manualParts") : !parts.isEmpty();
+                require(manual instanceof Boolean);
+                require(days.put(date, new Day(kg, parts, (Boolean) manual)) == null);
             }
             List<Training.Session> sessions = new ArrayList<>();
             Set<String> ids = new HashSet<>();
@@ -199,7 +221,7 @@ final class Backup {
                 }
                 LocalTime start = null;
                 LocalTime end = null;
-                if (version == 2 && (row.has("start") || row.has("end"))) {
+                if (version >= 2 && (row.has("start") || row.has("end"))) {
                     start = LocalTime.parse(string(row.get("start")));
                     end = LocalTime.parse(string(row.get("end")));
                 }
@@ -209,7 +231,7 @@ final class Backup {
             require(preference instanceof Boolean);
             Set<String> favoriteFoods = new HashSet<>();
             Set<Training.Exercise> favoriteExercises = EnumSet.noneOf(Training.Exercise.class);
-            if (version == 2) {
+            if (version >= 2) {
                 JSONObject favorites = json.getJSONObject("favorites");
                 JSONArray foods = favorites.getJSONArray("foods");
                 for (int i = 0; i < foods.length(); i++) {

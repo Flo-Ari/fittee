@@ -3,6 +3,7 @@ package com.fittee.app;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
 import android.app.TimePickerDialog;
+import android.graphics.Color;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
@@ -16,6 +17,7 @@ import android.widget.TextView;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -48,6 +50,7 @@ final class TrainingPage {
         selectedStart = state.containsKey("trainingStart") ? LocalTime.parse(state.getString("trainingStart")) : null;
         selectedEnd = state.containsKey("trainingEnd") ? LocalTime.parse(state.getString("trainingEnd")) : null;
         sessionId = state.getString("trainingSession");
+        if (sessionId != null && currentSession() == null) resetSession();
         analysis = state.getBoolean("trainingAnalysis");
         filter = state.getString("exerciseFilter", "");
         if (state.containsKey("draftDate")) oldState = state;
@@ -102,22 +105,14 @@ final class TrainingPage {
         if (page != null && page.startsWith(prefix)) history(Training.Exercise.valueOf(page.substring(prefix.length())));
     }
 
-    private LocalDate date() {
-        return selectedDate == null ? LocalDate.now() : selectedDate;
-    }
-
-    private static LocalTime now() {
-        return LocalTime.now().withSecond(0).withNano(0);
-    }
-
-    private LocalTime start() {
-        return selectedStart == null ? now() : selectedStart;
-    }
-
     private Training.Session currentSession() {
-        if (sessionId == null) return null;
+        return findSession(sessionId);
+    }
+
+    private Training.Session findSession(String id) {
+        if (id == null) return null;
         for (Training.Session session : app.store.data().sessions()) {
-            if (session.id().equals(sessionId)) return session;
+            if (session.id().equals(id)) return session;
         }
         return null;
     }
@@ -128,11 +123,12 @@ final class TrainingPage {
             tabs.addView(ui.chip("训练", !analysis, () -> selectMode(false)), new LinearLayout.LayoutParams(0, -2, 1));
             ui.gap(tabs, 6);
             tabs.addView(ui.chip("分析", analysis, () -> selectMode(true)), new LinearLayout.LayoutParams(0, -2, 1));
+            ui.gap(tabs, 6);
+            tabs.addView(timeIcon(() -> editTime(currentSession(), null)));
             body.addView(tabs);
             ui.gap(body, 10);
             if (analysis) analysis(body);
             else {
-                trainingTime(body);
                 filters(body);
                 cards(body);
             }
@@ -145,45 +141,105 @@ final class TrainingPage {
         library();
     }
 
-    private void trainingTime(LinearLayout body) {
-        LinearLayout card = ui.card();
-        LinearLayout row = ui.row();
-        TextView day = ui.chip(date().toString(), false, this::changeDate);
-        day.setContentDescription("训练日期 " + date());
-        row.addView(day, new LinearLayout.LayoutParams(0, -2, 1));
-        ui.gap(row, 6);
-        row.addView(ui.chip("开始 " + TIME.format(start()), false, () ->
-                pickTime(start(), value -> { selectedStart = value; library(); })),
-                new LinearLayout.LayoutParams(0, -2, 1));
-        card.addView(row);
-        Training.Session session = currentSession();
-        if (session != null) {
-            LinearLayout status = ui.row();
-            status.addView(ui.text("已记录 " + session.setCount() + " 组", 14, Ui.MUTED, false),
-                    new LinearLayout.LayoutParams(0, -2, 1));
-            status.addView(ui.chip("新一次训练", false, () -> { resetSession(); library(); }));
-            card.addView(status);
-        }
-        ui.addCard(body, card);
+    private View timeIcon(Runnable open) {
+        LinearLayout hit = ui.row();
+        hit.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)));
+        hit.setGravity(Gravity.CENTER);
+        hit.addView(new Ui.Glyph(app, "calendar", ui.ink), new LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)));
+        hit.setContentDescription("训练日期与时间");
+        ui.click(hit, ui.sage, 12, 0, open);
+        return hit;
     }
 
-    private void resetSession() {
+    void resetSession() {
         selectedDate = null;
         selectedStart = null;
         selectedEnd = null;
         sessionId = null;
     }
 
-    private void changeDate() {
-        LocalDate current = date();
-        DatePickerDialog dialog = new DatePickerDialog(app, (picker, year, month, day) -> {
-            LocalDate next = LocalDate.of(year, month + 1, day);
-            if (!next.equals(current)) {
-                if (currentSession() != null) resetSession();
-                selectedDate = next;
-                library();
+    private record Timing(LocalDate date, LocalTime start, LocalTime end) {}
+
+    private Timing timing(Training.Session session) {
+        LocalDateTime now = LocalDateTime.now().withSecond(0).withNano(0);
+        LocalTime current = now.toLocalTime();
+        if (session != null) {
+            return new Timing(session.date(), session.start() == null ? current : session.start(),
+                    session.end() == null ? current : session.end());
+        }
+        return new Timing(selectedDate == null ? now.toLocalDate() : selectedDate,
+                selectedStart == null ? current : selectedStart, selectedEnd == null ? current : selectedEnd);
+    }
+
+    private void editTime(Training.Session session, Runnable historyBack) {
+        Timing[] choice = {timing(session)};
+        LinearLayout form = ui.column();
+        ui.pad(form, 20, 8);
+        TextView date = ui.chip("", false, () -> {});
+        form.addView(date);
+        ui.gap(form, 8);
+        LinearLayout times = ui.row();
+        TextView start = ui.button("", ui.forest, Color.WHITE, () -> {});
+        TextView end = ui.button("", ui.sage, ui.ink, () -> {});
+        ui.pad(start, 4, 8);
+        ui.pad(end, 4, 8);
+        times.addView(start, new LinearLayout.LayoutParams(0, -2, 1));
+        ui.gap(times, 8);
+        times.addView(end, new LinearLayout.LayoutParams(0, -2, 1));
+        form.addView(times);
+        Runnable refresh = () -> {
+            date.setText(choice[0].date().toString());
+            date.setContentDescription("训练日期 " + choice[0].date());
+            start.setText(app.getString(R.string.training_start_time, TIME.format(choice[0].start())));
+            end.setText(endText(choice[0].start(), choice[0].end()));
+        };
+        date.setOnClickListener(view -> pickDate(choice[0].date(), value -> {
+            choice[0] = new Timing(value, choice[0].start(), choice[0].end());
+            refresh.run();
+        }));
+        start.setOnClickListener(view -> pickTime(choice[0].start(), value -> {
+            choice[0] = new Timing(choice[0].date(), value, choice[0].end());
+            refresh.run();
+        }));
+        end.setOnClickListener(view -> pickTime(choice[0].end(), value -> {
+            choice[0] = new Timing(choice[0].date(), choice[0].start(), value);
+            refresh.run();
+        }));
+        refresh.run();
+        if (session != null) {
+            ui.gap(form, 6);
+            ui.note(form, session.exercises().size() + " 个动作 · " + session.setCount() + " 个正式组");
+        }
+        var builder = new AlertDialog.Builder(app).setTitle("训练日期与时间").setView(form)
+                .setNegativeButton("取消", null).setPositiveButton("保存时间", null);
+        if (session != null && historyBack == null) {
+            builder.setNeutralButton("新一次训练", (dialog, which) -> {
+                resetSession();
+                editTime(null, null);
+            });
+        }
+        AlertDialog dialog = builder.create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            Timing selected = choice[0];
+            if (session == null) {
+                selectedDate = selected.date();
+                selectedStart = selected.start();
+                selectedEnd = selected.end();
+            } else {
+                var updated = new Training.Session(session.id(), selected.date(), session.savedAt(),
+                        selected.start(), selected.end(), session.exercises());
+                if (!app.save(app.store.data().withSession(updated))) return;
+                if (historyBack != null) session(updated, historyBack);
             }
-        }, current.getYear(), current.getMonthValue() - 1, current.getDayOfMonth());
+            dialog.dismiss();
+        }));
+        dialog.show();
+    }
+
+    private void pickDate(LocalDate current, Consumer<LocalDate> apply) {
+        DatePickerDialog dialog = new DatePickerDialog(app, (picker, year, month, day) ->
+                apply.accept(LocalDate.of(year, month + 1, day)),
+                current.getYear(), current.getMonthValue() - 1, current.getDayOfMonth());
         ZoneId zone = ZoneId.systemDefault();
         dialog.getDatePicker().setMinDate(LocalDate.of(1900, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli());
         dialog.getDatePicker().setMaxDate(LocalDate.of(9999, 12, 31).atStartOfDay(zone).toInstant().toEpochMilli());
@@ -234,13 +290,21 @@ final class TrainingPage {
                 if (j > i) ui.gap(row, 8);
                 LinearLayout card = ui.card();
                 ui.pad(card, 11, 10);
-                ExerciseArt art = new ExerciseArt(app, exercise);
-                art.setBackground(ui.shape(Ui.SAGE, 11, 0));
+                ExerciseArt art = new ExerciseArt(app, exercise, ui.dark);
+                art.setBackground(ui.shape(ui.sage, 11, 0));
                 card.addView(art, new LinearLayout.LayoutParams(-1, ui.dp(79)));
                 ui.gap(card, 4);
-                card.addView(ui.text(exercise.label, 15, Ui.INK, true));
-                ui.note(card, exercise.partLabels + (favorites.contains(exercise) ? " · ★" : ""));
-                ui.click(card, Ui.SURFACE, 16, Ui.LINE, () -> record(exercise));
+                LinearLayout title = ui.row();
+                title.addView(ui.text(exercise.label, 15, ui.ink, true), new LinearLayout.LayoutParams(0, -2, 1));
+                if (favorites.contains(exercise)) {
+                    ui.gap(title, 4);
+                    TextView star = ui.text("★", 16, ui.accent, true);
+                    star.setContentDescription("已收藏");
+                    title.addView(star);
+                }
+                card.addView(title);
+                ui.note(card, exercise.partLabels);
+                ui.click(card, ui.surface, 16, ui.line, () -> record(exercise, currentSession(), null));
                 row.addView(card, new LinearLayout.LayoutParams(0, -2, 1));
             }
             if (row.getChildCount() == 1) {
@@ -252,14 +316,10 @@ final class TrainingPage {
         }
     }
 
-    private void record(Training.Exercise exercise) {
-        Training.Session session = currentSession();
-        LocalDate day = date();
-        LocalTime begin = start();
-        LocalTime[] end = {selectedEnd == null ? now() : selectedEnd};
-        boolean[] endEdited = {selectedEnd != null};
+    private void record(Training.Exercise exercise, Training.Session session, Runnable historyBack) {
+        Timing time = session == null ? timing(null) : new Timing(session.date(), session.start(), session.end());
         String id = session == null ? UUID.randomUUID().toString() : session.id();
-        List<Training.ExerciseLog> logs = session == null ? new ArrayList<>() : new ArrayList<>(session.exercises());
+        List<Training.ExerciseLog> logs = session == null ? List.of() : session.exercises();
         List<Training.SetRecord> existing = List.of();
         int logIndex = -1;
         for (int i = 0; i < logs.size(); i++) {
@@ -271,23 +331,15 @@ final class TrainingPage {
         }
         int index = logIndex;
 
-        LinearLayout title = ui.row();
-        ui.pad(title, 18, 6);
-        TextView name = ui.text(exercise.label, 21, Ui.INK, true);
-        name.setAccessibilityHeading(true);
-        title.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView star = ui.chip("", false, () -> {});
-        star.setOnClickListener(view -> {
-            if (app.save(app.store.data().toggleExercise(exercise))) updateFavorite(star, exercise);
-        });
-        updateFavorite(star, exercise);
-        title.addView(star);
+        TextView title = ui.text(exercise.label, 21, ui.ink, true);
+        ui.pad(title, 18, 12);
+        title.setGravity(Gravity.CENTER);
+        title.setAccessibilityHeading(true);
         ScrollView scroll = new ScrollView(app);
         LinearLayout form = ui.column();
         ui.pad(form, 18, 6);
         scroll.addView(form);
-        ui.note(form, day + " · 开始 " + TIME.format(begin));
-        var previous = Training.previous(app.store.data().sessions(), exercise, day, id);
+        var previous = Training.previous(app.store.data().sessions(), exercise, time.date(), id);
         if (previous != null) {
             ui.note(form, "上次 " + previous.session().date() + " · " + previous.log().sets().size()
                     + " 组 · " + describe(exercise, previous.heaviest() != null ? previous.heaviest()
@@ -311,50 +363,56 @@ final class TrainingPage {
         form.addView(ui.button("添加不同正式组", false, () -> {
             if (inputs.size() < MAX_SETS) addGroup(groups, inputs, exercise, null, 1);
         }));
-        ui.gap(form, 8);
-        TextView endButton = ui.chip(endText(begin, end[0]), false, () -> {});
-        endButton.setOnClickListener(view -> pickTime(end[0], value -> {
-            end[0] = value;
-            endEdited[0] = true;
-            endButton.setText(endText(begin, value));
-        }));
-        form.addView(endButton);
-        AlertDialog dialog = new AlertDialog.Builder(app).setCustomTitle(title).setView(scroll)
-                .setNegativeButton("取消", null).setPositiveButton("保存记录", null).create();
-        dialog.setOnDismissListener(ignored -> library());
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
-            List<Training.SetRecord> sets = new ArrayList<>();
-            for (GroupFields fields : inputs) {
-                try {
-                    int count = fields.quantity();
-                    if (sets.size() + count > MAX_SETS) {
-                        fields.count.setError("每个动作最多 200 组");
+        var builder = new AlertDialog.Builder(app).setCustomTitle(title).setView(scroll)
+                .setNegativeButton("取消", null).setPositiveButton("保存记录", null);
+        if (!exercise.legacy) builder.setNeutralButton("☆", null);
+        AlertDialog dialog = builder.create();
+        dialog.setOnDismissListener(ignored -> {
+            if (historyBack == null) library();
+            else session(findSession(id), historyBack);
+        });
+        dialog.setOnShowListener(ignored -> {
+            TextView star = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+            if (!exercise.legacy) {
+                updateFavorite(star, exercise);
+                star.setOnClickListener(view -> {
+                    if (app.save(app.store.data().toggleExercise(exercise))) updateFavorite(star, exercise);
+                });
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+                List<Training.SetRecord> sets = new ArrayList<>();
+                for (GroupFields fields : inputs) {
+                    try {
+                        int count = fields.quantity();
+                        if (sets.size() + count > MAX_SETS) {
+                            fields.count.setError("每个动作最多 200 组");
+                            return;
+                        }
+                        Training.SetRecord set = fields.read(exercise.kind);
+                        for (int i = 0; i < count; i++) sets.add(set);
+                    } catch (IllegalArgumentException invalid) {
                         return;
                     }
-                    Training.SetRecord set = fields.read(exercise.kind);
-                    for (int i = 0; i < count; i++) sets.add(set);
-                } catch (IllegalArgumentException invalid) {
+                }
+                if (sets.isEmpty()) {
+                    app.toast("请至少记录一组");
                     return;
                 }
-            }
-            if (sets.isEmpty()) {
-                app.toast("请至少记录一组");
-                return;
-            }
-            Training.ExerciseLog log = new Training.ExerciseLog(exercise, sets);
-            if (index < 0) logs.add(log);
-            else logs.set(index, log);
-            LocalTime finish = endEdited[0] ? end[0] : now();
-            long savedAt = session == null ? System.currentTimeMillis() : session.savedAt();
-            if (app.save(app.store.data().withSession(new Training.Session(id, day, savedAt, begin, finish, logs)))) {
-                sessionId = id;
-                selectedDate = day;
-                selectedStart = begin;
-                selectedEnd = endEdited[0] ? finish : null;
-                app.toast("已保存 · " + sets.size() + " 组");
-                dialog.dismiss();
-            }
-        }));
+                Training.ExerciseLog log = new Training.ExerciseLog(exercise, sets);
+                List<Training.ExerciseLog> updatedLogs = new ArrayList<>(logs);
+                if (index < 0) updatedLogs.add(log);
+                else updatedLogs.set(index, log);
+                long savedAt = session == null ? System.currentTimeMillis() : session.savedAt();
+                LocalTime end = session == null && selectedEnd == null
+                        ? LocalTime.now().withSecond(0).withNano(0) : time.end();
+                var updated = new Training.Session(id, time.date(), savedAt, time.start(), end, updatedLogs);
+                if (app.save(app.store.data().withSession(updated))) {
+                    if (historyBack == null) sessionId = id;
+                    app.toast("已保存 · " + sets.size() + " 组");
+                    dialog.dismiss();
+                }
+            });
+        });
         if (dialog.getWindow() != null) {
             dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
                     | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -369,7 +427,7 @@ final class TrainingPage {
     private void updateFavorite(TextView star, Training.Exercise exercise) {
         boolean favorite = app.store.data().favoriteExercises().contains(exercise);
         star.setText(favorite ? "★" : "☆");
-        star.setTextColor(favorite ? Ui.FOREST : Ui.MUTED);
+        star.setTextColor(favorite ? ui.accent : ui.muted);
         star.setTextSize(24);
         star.setSelected(favorite);
         star.setContentDescription((favorite ? "取消收藏 " : "收藏 ") + exercise.label);
@@ -380,7 +438,7 @@ final class TrainingPage {
         GroupFields fields = new GroupFields(exercise.kind, initial, count);
         LinearLayout card = ui.card();
         LinearLayout row = ui.row();
-        row.addView(ui.text("正式组", 15, Ui.INK, true), new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(ui.text("正式组", 15, ui.ink, true), new LinearLayout.LayoutParams(0, -2, 1));
         row.addView(ui.chip("移除", false, () -> {
             if (inputs.size() > 1) {
                 inputs.remove(fields);
@@ -480,7 +538,7 @@ final class TrainingPage {
         if (row.getChildCount() > 0) ui.gap(row, 4);
         // A separate label stays visible after a value is entered.
         LinearLayout column = ui.column();
-        TextView label = ui.text(input.getHint(), 12, Ui.MUTED, false);
+        TextView label = ui.text(input.getHint(), 12, ui.muted, false);
         if (input.getId() == View.NO_ID) input.setId(View.generateViewId());
         label.setLabelFor(input.getId());
         column.addView(label);
@@ -528,17 +586,17 @@ final class TrainingPage {
                 if (point.unweighted() != null) ui.note(card, "无负重最多 · " + point.unweighted().reps() + " 次");
                 if (point.heaviest() != null) ui.note(card, "最重组 · " + describe(exercise, point.heaviest()));
                 addSets(card, point.log());
-                ui.click(card, Ui.SURFACE, 16, Ui.LINE, () -> session(point.session(), () -> history(exercise)));
+                ui.click(card, ui.surface, 16, ui.line, () -> session(point.session(), () -> history(exercise)));
                 ui.addCard(body, card);
             }
         });
     }
 
     private void charts(LinearLayout body, Training.Exercise exercise, List<Training.History> history) {
-        for (TrendView.Chart chart : TrendView.charts(exercise, history)) {
+        for (TrendView.Chart chart : TrendView.charts(exercise, history, ui.dark)) {
             if (chart.series().isEmpty()) continue;
             ui.gap(body, 6);
-            body.addView(ui.text(chart.label(), 14, Ui.FOREST, true));
+            body.addView(ui.text(chart.label(), 14, ui.accent, true));
             HorizontalScrollView window = new HorizontalScrollView(app);
             window.setFillViewport(true);
             TrendView view = new TrendView(app, ui, chart);
@@ -553,14 +611,27 @@ final class TrainingPage {
     }
 
     void session(Training.Session session, Runnable back) {
-        app.screen("session", "训练记录", sessionTime(session) + " · " + session.setCount() + " 个正式组", back, body -> {
+        if (session == null) {
+            back.run();
+            return;
+        }
+        app.screen("session", "训练记录", sessionTime(session) + " · " + session.setCount() + " 个正式组",
+                back, timeIcon(() -> editTime(session, back)), body -> {
             for (Training.ExerciseLog log : session.exercises()) {
                 LinearLayout card = ui.card();
                 ui.heading(card, log.exercise().label + " · " + log.sets().size() + " 组");
                 addSets(card, log);
+                ui.click(card, ui.surface, 16, ui.line, () -> record(log.exercise(), session, back));
                 ui.addCard(body, card);
             }
-            body.addView(ui.button("删除这次训练", Ui.PAPER, Ui.RUST, () -> new AlertDialog.Builder(app)
+            body.addView(ui.button("继续这次训练", false, () -> {
+                resetSession();
+                sessionId = session.id();
+                analysis = false;
+                app.switchTab(MainActivity.Tab.TRAINING);
+            }));
+            ui.gap(body, 6);
+            body.addView(ui.button("删除这次训练", ui.paper, ui.rust, () -> new AlertDialog.Builder(app)
                     .setTitle("删除这次训练？").setMessage("这次训练的所有正式组将从历史移除。")
                     .setNegativeButton("取消", null).setPositiveButton("删除", (dialog, which) -> {
                         if (app.save(app.store.data().withoutSession(session.id()))) {
@@ -573,7 +644,11 @@ final class TrainingPage {
 
     private static String sessionTime(Training.Session session) {
         if (session.start() == null) return session.date().toString();
-        return session.date() + " · " + TIME.format(session.start()) + "–"
+        return session.date() + " · " + timeRange(session);
+    }
+
+    static String timeRange(Training.Session session) {
+        return TIME.format(session.start()) + "–"
                 + (session.overnight() ? "次日 " : "") + TIME.format(session.end());
     }
 

@@ -23,13 +23,28 @@ final class FeedbackChecks {
         var localDraft = context.getSharedPreferences("feedback", Context.MODE_PRIVATE);
         check(context.getString(R.string.feedback_url).isEmpty(), "device test requires an unconfigured build");
         check(localDraft.getAll().isEmpty(), "device test requires a fresh feedback store");
-        var activity = (MainActivity) test.startActivitySync(new Intent(context, MainActivity.class)
+        var appearance = context.getSharedPreferences("appearance", Context.MODE_PRIVATE);
+        String previousAppearance = appearance.getString("mode", null);
+        appearance.edit().putString("mode", MainActivity.Appearance.LIGHT.name()).commit();
+        var original = (MainActivity) test.startActivitySync(new Intent(context, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        MainActivity activity = original;
         try {
-            test.runOnMainSync(() -> editorAndBack(activity));
+            test.runOnMainSync(() -> editorAndBack(original));
+            var monitor = test.addMonitor(MainActivity.class.getName(), null, false);
+            try {
+                test.runOnMainSync(() -> original.setAppearance(MainActivity.Appearance.DARK));
+                var recreated = (MainActivity) monitor.waitForActivityWithTimeout(5_000);
+                check(recreated != null && recreated != original, "theme change did not recreate the app");
+                activity = recreated;
+                test.runOnMainSync(() -> darkEditor(recreated));
+            } finally {
+                test.removeMonitor(monitor);
+            }
             verifyRetry(test, activity);
         } finally {
             localDraft.edit().clear().commit();
+            appearance.edit().putString("mode", previousAppearance).commit();
             test.runOnMainSync(activity::finish);
         }
     }
@@ -37,9 +52,7 @@ final class FeedbackChecks {
     private static void editorAndBack(MainActivity activity) {
         View root = activity.findViewById(android.R.id.content);
         activity.switchTab(MainActivity.Tab.SETTINGS);
-        View entry = label(root, "反馈");
-        while (!entry.isClickable() && entry.getParent() instanceof View parent) entry = parent;
-        check(entry.performClick(), "feedback entry could not be activated");
+        openFeedback(root);
         check("feedback".equals(activity.page), "settings did not open the feedback page");
         EditText editor = (EditText) find(root, view -> view instanceof EditText);
         check("请编辑您使用本应用的意见和建议，我会尽快更新".contentEquals(editor.getHint()), "wrong hint");
@@ -49,9 +62,26 @@ final class FeedbackChecks {
         label(root, "反馈发送暂未开通，草稿已保留。");
         activity.onBackPressed();
         check("settings".equals(activity.page), "back did not return to settings");
-        activity.settings.resume("feedback");
+        openFeedback(root);
         check(BODY.contentEquals(((EditText) find(root, view -> view instanceof EditText)).getText()),
                 "reopening the editor changed the draft");
+    }
+
+    private static void openFeedback(View root) {
+        View entry = label(root, "反馈");
+        while (!entry.isClickable() && entry.getParent() instanceof View parent) entry = parent;
+        check(entry.performClick(), "feedback entry could not be activated");
+    }
+
+    private static void darkEditor(MainActivity activity) {
+        check("feedback".equals(activity.page), "activity recreation did not restore the feedback page");
+        var ui = new Ui(activity);
+        View root = activity.findViewById(android.R.id.content);
+        EditText editor = (EditText) find(root, view -> view instanceof EditText);
+        check(BODY.contentEquals(editor.getText()), "activity recreation changed the draft");
+        TextView status = (TextView) label(root, "反馈发送暂未开通，草稿已保留。");
+        check(ui.dark && editor.getCurrentTextColor() == ui.ink && status.getCurrentTextColor() == ui.muted,
+                "feedback editor does not use the dark theme colors");
     }
 
     private static void verifyRetry(Instrumentation test, MainActivity activity) throws InterruptedException {

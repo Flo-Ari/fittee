@@ -17,7 +17,8 @@ import java.util.function.Function;
 
 @SuppressLint("ViewConstructor") // Training history is supplied when the chart is created in code.
 final class TrendView extends View {
-    private static final int[] COLORS = {Ui.FOREST, 0xff265a91, 0xff8d3f60, 0xff884b10, 0xff5352a0, 0xff167475};
+    private static final int[] LIGHT_COLORS = {0xff294436, 0xff265a91, 0xff8d3f60, 0xff884b10, 0xff5352a0, 0xff167475};
+    private static final int[] DARK_COLORS = {0xffa8d7ac, 0xff9fc5fc, 0xfff5a9c8, 0xfff8bb83, 0xffc4b8ff, 0xff85d6d2};
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("M/d");
 
     record Point(int position, double measure) {}
@@ -48,19 +49,20 @@ final class TrendView extends View {
                 + " 次训练。可横向滚动查看，逐组数值见历史记录。");
     }
 
-    static List<Chart> charts(Training.Exercise exercise, List<Training.History> history) {
+    static List<Chart> charts(Training.Exercise exercise, List<Training.History> history, boolean dark) {
         if (history.isEmpty()) return List.of();
+        int[] colors = dark ? DARK_COLORS : LIGHT_COLORS;
         return switch (exercise.kind) {
-            case WEIGHT -> List.of(single("最重正式组（kg）", history,
+            case WEIGHT -> List.of(single("最重正式组（kg）", history, colors[0],
                     point -> point.heaviest() == null ? null : point.heaviest().kg()));
             case BODYWEIGHT -> List.of(
-                    single("无负重 · 单组最多次数（次）", history,
+                    single("无负重 · 单组最多次数（次）", history, colors[0],
                             point -> point.unweighted() == null ? null : (double) point.unweighted().reps()),
-                    single("有负重 · 最重外加重量（kg）", history,
+                    single("有负重 · 最重外加重量（kg）", history, colors[0],
                             point -> point.heaviest() == null ? null : point.heaviest().kg()));
-            case HOLD -> List.of(single("单组最长时间（秒）", history, point -> longest(point)));
-            case ELLIPTICAL -> List.of(single("单组最长时间（分钟）", history, point -> longest(point) / 60d));
-            case INCLINE -> List.of(inclineChart(history));
+            case HOLD -> List.of(single("单组最长时间（秒）", history, colors[0], point -> longest(point)));
+            case ELLIPTICAL -> List.of(single("单组最长时间（分钟）", history, colors[0], point -> longest(point) / 60d));
+            case INCLINE -> List.of(inclineChart(history, colors));
         };
     }
 
@@ -68,7 +70,8 @@ final class TrendView extends View {
         return point.log().sets().stream().mapToInt(set -> ((Training.TimedSet) set).seconds()).max().orElseThrow();
     }
 
-    private static Chart single(String title, List<Training.History> history, Function<Training.History, Double> measure) {
+    private static Chart single(String title, List<Training.History> history, int color,
+                                Function<Training.History, Double> measure) {
         List<Point> points = new ArrayList<>();
         List<LocalDate> dates = new ArrayList<>();
         for (Training.History item : history) {
@@ -77,10 +80,10 @@ final class TrendView extends View {
             points.add(new Point(dates.size(), value));
             dates.add(item.session().date());
         }
-        return new Chart(title, dates, points.isEmpty() ? List.of() : List.of(new Series(title, COLORS[0], points)));
+        return new Chart(title, dates, points.isEmpty() ? List.of() : List.of(new Series(title, color, points)));
     }
 
-    private static Chart inclineChart(List<Training.History> history) {
+    private static Chart inclineChart(List<Training.History> history, int[] colors) {
         var points = new LinkedHashMap<Incline, List<Point>>();
         List<LocalDate> dates = new ArrayList<>();
         for (Training.History item : history) {
@@ -99,7 +102,7 @@ final class TrendView extends View {
         for (var entry : points.entrySet()) {
             Incline profile = entry.getKey();
             lines.add(new Series(Ui.weight(profile.grade()) + "% · " + Ui.weight(profile.speed()) + " km/h",
-                    COLORS[lines.size() % COLORS.length], entry.getValue()));
+                    colors[lines.size() % colors.length], entry.getValue()));
         }
         return new Chart("爬坡时间（分钟）", dates, lines);
     }
@@ -130,7 +133,7 @@ final class TrendView extends View {
         if (end <= start) return;
         int slots = chart.dates().size();
         float step = (end - start) / Math.max(1, slots - 1);
-        paint.setColor(Ui.LINE);
+        paint.setColor(ui.line);
         paint.setStrokeWidth(ui.dp(1));
         canvas.drawLine(start, top, end, top, paint);
         canvas.drawLine(start, bottom, end, bottom, paint);
@@ -138,7 +141,7 @@ final class TrendView extends View {
         for (Series series : chart.series()) {
             paint.setColor(series.color());
             paint.setStrokeWidth(ui.dp(2));
-            paint.setPathEffect((line / COLORS.length) % 2 == 1 ? dashes : null);
+            paint.setPathEffect((line / LIGHT_COLORS.length) % 2 == 1 ? dashes : null);
             float priorX = 0;
             float priorY = 0;
             boolean prior = false;
@@ -157,7 +160,7 @@ final class TrendView extends View {
             line++;
         }
         paint.setPathEffect(null);
-        paint.setColor(Ui.MUTED);
+        paint.setColor(ui.muted);
         int interval = step >= ui.dp(52) ? 1 : 2;
         for (int i = 0; i < slots; i++) {
             if (i % interval != 0 && i != slots - 1) continue;
@@ -169,9 +172,9 @@ final class TrendView extends View {
                     getHeight() - ui.dp(8), paint);
         }
         // Draw the scale at the viewport edge so reaching older points retains the units and range.
-        paint.setColor(Ui.SURFACE);
+        paint.setColor(ui.surface);
         canvas.drawRect(visibleLeft, 0, visibleLeft + axisWidth - ui.dp(5), bottom + ui.dp(7), paint);
-        paint.setColor(Ui.MUTED);
+        paint.setColor(ui.muted);
         canvas.drawText(high, visibleLeft, top + ui.dp(4), paint);
         canvas.drawText(low, visibleLeft, bottom + ui.dp(4), paint);
     }

@@ -157,7 +157,7 @@ public final class DeviceChecks extends Instrumentation {
         runOnMainSync(() -> activity.screen("chart-test", "训练分析", null, null, body -> {
             ui.gap(body, 1600);
             var point = new TrendView.Point(0, 9.5);
-            var line = new TrendView.Series("10% · 4.5 km/h", Ui.FOREST, java.util.List.of(point));
+            var line = new TrendView.Series("10% · 4.5 km/h", ui.accent, java.util.List.of(point));
             var model = new TrendView.Chart("爬坡时间（分钟）", java.util.List.of(LocalDate.of(2026, 2, 9)),
                     java.util.List.of(line));
             chart[0] = new TrendView(activity, ui, model);
@@ -183,7 +183,7 @@ public final class DeviceChecks extends Instrumentation {
         try {
             for (int y = visible.top; y < visible.bottom; y++) {
                 for (int x = visible.left; x < visible.right; x++) {
-                    if (screenshot.getPixel(x, y) == Ui.FOREST) return;
+                    if (screenshot.getPixel(x, y) == ui.accent) return;
                 }
             }
         } finally {
