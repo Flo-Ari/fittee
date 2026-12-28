@@ -12,6 +12,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 final class FeedbackChecks {
@@ -26,7 +27,7 @@ final class FeedbackChecks {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
             test.runOnMainSync(() -> editorAndBack(activity));
-            verifyRetry(context);
+            verifyRetry(test, activity);
         } finally {
             localDraft.edit().clear().commit();
             test.runOnMainSync(activity::finish);
@@ -36,7 +37,9 @@ final class FeedbackChecks {
     private static void editorAndBack(MainActivity activity) {
         View root = activity.findViewById(android.R.id.content);
         activity.switchTab(MainActivity.Tab.SETTINGS);
-        find(root, view -> "反馈".equals(String.valueOf(view.getContentDescription()))).performClick();
+        View entry = label(root, "反馈");
+        while (!entry.isClickable() && entry.getParent() instanceof View parent) entry = parent;
+        check(entry.performClick(), "feedback entry could not be activated");
         check("feedback".equals(activity.page), "settings did not open the feedback page");
         EditText editor = (EditText) find(root, view -> view instanceof EditText);
         check("请编辑您使用本应用的意见和建议，我会尽快更新".contentEquals(editor.getHint()), "wrong hint");
@@ -51,8 +54,8 @@ final class FeedbackChecks {
                 "reopening the editor changed the draft");
     }
 
-    private static void verifyRetry(Context context) throws InterruptedException {
-        var store = context.getSharedPreferences("feedback-fixture", Context.MODE_PRIVATE);
+    private static void verifyRetry(Instrumentation test, MainActivity activity) throws InterruptedException {
+        var store = activity.getSharedPreferences("feedback-fixture", Context.MODE_PRIVATE);
         store.edit().clear().commit();
         AtomicReference<String> key = new AtomicReference<>();
         AtomicInteger posts = new AtomicInteger();
@@ -73,14 +76,16 @@ final class FeedbackChecks {
                 default -> Feedback.Result.SENT;
             };
         };
-        Feedback feedback = new Feedback(store, transport);
+        var feedback = new Feedback(store, transport);
         try {
             feedback.saveDraft(BODY);
             check(posts.get() == 0, "editing sent feedback");
-            feedback.send();
+            page(test, activity, feedback, root -> check(label(root, "发送").performClick(), "could not send draft"));
             try {
                 await(began);
                 check(feedback.state() == Feedback.State.SENDING, "sending state missing");
+                page(test, activity, feedback, root -> check(!label(root, "发送中…").isEnabled(),
+                        "send button still enabled during the request"));
                 feedback.send();
                 check(posts.get() == 1, "multiple sends ran together");
             } finally {
@@ -88,23 +93,40 @@ final class FeedbackChecks {
             }
             finish(feedback);
             check(feedback.state() == Feedback.State.FAILED && BODY.equals(feedback.draft()), "rejection lost the draft");
-            feedback.send();
+            page(test, activity, feedback, root -> {
+                label(root, "发送失败，草稿已保留。");
+                check(label(root, "重试").performClick(), "could not retry after rejection");
+            });
             finish(feedback);
-            feedback = new Feedback(store, transport);
-            check(feedback.state() == Feedback.State.UNKNOWN && BODY.equals(feedback.draft()), "pending send did not survive reopen");
-            feedback.send();
-            finish(feedback);
-            check(feedback.state() == Feedback.State.UNKNOWN && BODY.equals(feedback.draft()),
+            var reopened = new Feedback(store, transport);
+            check(reopened.state() == Feedback.State.UNKNOWN && BODY.equals(reopened.draft()), "pending send did not survive reopen");
+            page(test, activity, reopened, root -> {
+                label(root, "发送结果待确认，草稿已保留。");
+                check(label(root, "重试").performClick(), "could not check pending send");
+            });
+            finish(reopened);
+            check(reopened.state() == Feedback.State.UNKNOWN && BODY.equals(reopened.draft()),
                     "connection failure forgot an earlier pending send");
-            feedback.send();
-            finish(feedback);
-            check(posts.get() == 4 && feedback.state() == Feedback.State.SENT && feedback.draft().isEmpty(),
+            page(test, activity, reopened, root -> check(label(root, "重试").performClick(), "could not retry again"));
+            finish(reopened);
+            check(posts.get() == 4 && reopened.state() == Feedback.State.SENT && reopened.draft().isEmpty(),
                     "confirmed send did not clear the draft");
-            feedback.send();
+            page(test, activity, reopened, root -> {
+                label(root, "已发送");
+                check(!label(root, "发送").isEnabled(), "send enabled after clearing the draft");
+            });
+            reopened.send();
             check(posts.get() == 4, "an already sent draft could be submitted again");
         } finally {
             store.edit().clear().commit();
         }
+    }
+
+    private static void page(Instrumentation test, MainActivity activity, Feedback feedback, Consumer<View> check) {
+        test.runOnMainSync(() -> {
+            new FeedbackPage(activity, new Ui(activity), feedback).show(activity.settings::show);
+            check.accept(activity.findViewById(android.R.id.content));
+        });
     }
 
     private static void finish(Feedback feedback) throws InterruptedException {
