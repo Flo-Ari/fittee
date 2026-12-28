@@ -81,6 +81,9 @@ class Device:
     def back(self):
         self.call("shell", "input", "keyevent", "4")
 
+    def scroll_top(self):
+        self.call("shell", "input", "swipe", "340", "410", "340", "1300", "360")
+
     def clock(self, label, hour, minute):
         self.tap(label, contains=True)
         self.tap("Switch to text input", contains=True)
@@ -128,14 +131,14 @@ def main():
     assert device.find("回到今天")[0].get("enabled") == "true"
     device.screenshot("calendar-with-data")
     device.see("数据不足", search_scroll=True)
-    device.call("shell", "input", "swipe", "340", "410", "340", "1300", "360")
+    device.scroll_top()
     device.tap(str(earlier + timedelta(days=1)), contains=True)
     device.type("体重（kg，可留空）", "72.24")
     device.back()
     device.tap("保存体重")
     device.call("shell", "input", "swipe", "340", "1210", "340", "480", "430")
     device.see("上升 5%")
-    device.call("shell", "input", "swipe", "340", "410", "340", "1300", "360")
+    device.scroll_top()
     device.overwrite("65.36")
     device.back()
     device.tap("保存体重")
@@ -195,10 +198,12 @@ def main():
     device.see(today + "，今天，训练部位 胸、肩、背")
     device.tap("清空部位", search_scroll=True)
     assert next(day for day in device.state()["days"] if day["date"] == today)["manualParts"]
-    device.see(today + "，今天")
     device.screenshot("calendar-empty-override")
+    device.scroll_top()
+    device.see(today + "，今天")
     device.tap("恢复自动", search_scroll=True)
     assert not any(day["date"] == today for day in device.state()["days"])
+    device.scroll_top()
     device.see(today + "，今天，训练部位 胸、背")
     print("Session timing: two exercises, cross-midnight, calendar auto/manual/empty/reset", flush=True)
 
