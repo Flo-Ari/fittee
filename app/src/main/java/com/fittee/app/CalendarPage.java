@@ -1,6 +1,7 @@
 package com.fittee.app;
 
 import android.os.Bundle;
+import android.graphics.Color;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -18,21 +19,27 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.Locale;
+import java.util.Set;
 
 final class CalendarPage {
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("uuuu年 M月", Locale.CHINA);
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.CHINA);
-    private static final int WEIGHT = 0xff194e81;
-    private static final int PART = 0xff843958;
     private static final int LIGHT_PART = 0xfff7cfe4;
+    private static final Backup.Day EMPTY = new Backup.Day(null, Set.of());
     private final MainActivity app;
     private final Ui ui;
+    private final int weightColor;
+    private final int partColor;
+    private final WeightAnalysis weightAnalysis;
     private LocalDate selected;
     private YearMonth month;
 
     CalendarPage(MainActivity app, Ui ui, Bundle state) {
         this.app = app;
         this.ui = ui;
+        weightColor = ui.dark ? 0xffa1ccfa : 0xff194e81;
+        partColor = ui.dark ? 0xfff3accb : 0xff843958;
+        weightAnalysis = new WeightAnalysis(app, ui, weightColor);
         selected = state == null ? LocalDate.now() : LocalDate.parse(state.getString("date", LocalDate.now().toString()));
         month = state == null ? YearMonth.from(selected) : YearMonth.parse(state.getString("month", YearMonth.from(selected).toString()));
     }
@@ -54,18 +61,19 @@ final class CalendarPage {
         TextView goToday = ui.chip("回到今天", false, () -> select(today));
         if (selected.equals(today)) {
             goToday.setEnabled(false);
-            goToday.setTextColor(Ui.MUTED);
-            goToday.setBackground(ui.shape(Ui.SAGE, 14, Ui.LINE));
+            goToday.setTextColor(ui.muted);
+            goToday.setBackground(ui.shape(ui.sage, 14, ui.line));
         }
         app.screen("calendar", "日历", null, null, goToday, body -> {
             Backup.Data data = app.store.data();
+            var partsByDate = data.partsByDate();
             MonthGrid calendar = new MonthGrid();
             calendar.setOrientation(LinearLayout.VERTICAL);
-            calendar.setBackground(ui.shape(Ui.SURFACE, 16, Ui.LINE));
+            calendar.setBackground(ui.shape(ui.surface, 16, ui.line));
             ui.pad(calendar, 7, 7);
             LinearLayout monthBar = ui.row();
             monthBar.addView(arrow("back", "上个月", () -> changeMonth(-1)), new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)));
-            TextView title = ui.text(MONTH.format(month), 19, Ui.INK, true);
+            TextView title = ui.text(MONTH.format(month), 19, ui.ink, true);
             title.setGravity(Gravity.CENTER);
             monthBar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
             monthBar.addView(arrow("next", "下个月", () -> changeMonth(1)), new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)));
@@ -74,7 +82,7 @@ final class CalendarPage {
             String[] days = data.mondayFirst() ? new String[]{"一", "二", "三", "四", "五", "六", "日"}
                     : new String[]{"日", "一", "二", "三", "四", "五", "六"};
             for (String day : days) {
-                TextView weekday = ui.text(day, 12, Ui.MUTED, false);
+                TextView weekday = ui.text(day, 12, ui.muted, false);
                 weekday.setGravity(Gravity.CENTER);
                 weekdays.addView(weekday, new LinearLayout.LayoutParams(0, ui.dp(25), 1));
             }
@@ -90,7 +98,8 @@ final class CalendarPage {
                     View cell = new View(app);
                     if (YearMonth.from(date).equals(month)) {
                         LinearLayout tile = ui.column();
-                        renderCell(tile, date, today, data.days().get(date));
+                        renderCell(tile, date, today, data.days().getOrDefault(date, EMPTY),
+                                partsByDate.getOrDefault(date, Set.of()));
                         if (date.equals(selected)) activeCell = tile;
                         cell = tile;
                     }
@@ -102,17 +111,21 @@ final class CalendarPage {
             }
             body.addView(calendar);
             ui.gap(body, 9);
-            editDay(body, data, today, activeCell);
+            LinearLayout analysisCard = ui.card();
+            editDay(body, data.days().getOrDefault(selected, EMPTY), partsByDate.getOrDefault(selected, Set.of()),
+                    today, activeCell, analysisCard);
             sessions(body, data);
+            weightAnalysis.render(analysisCard, data);
+            ui.addCard(body, analysisCard);
         });
     }
 
     private View arrow(String glyph, String label, Runnable action) {
         LinearLayout hit = ui.row();
         hit.setGravity(Gravity.CENTER);
-        hit.addView(new Ui.Glyph(app, glyph, Ui.INK), new LinearLayout.LayoutParams(ui.dp(21), ui.dp(21)));
+        hit.addView(new Ui.Glyph(app, glyph, ui.ink), new LinearLayout.LayoutParams(ui.dp(21), ui.dp(21)));
         hit.setContentDescription(label);
-        ui.click(hit, Ui.SAGE, 10, 0, action);
+        ui.click(hit, ui.sage, 10, 0, action);
         return hit;
     }
 
@@ -122,34 +135,34 @@ final class CalendarPage {
         select(next.atDay(Math.min(selected.getDayOfMonth(), next.lengthOfMonth())));
     }
 
-    private void renderCell(LinearLayout cell, LocalDate date, LocalDate today, Backup.Day day) {
+    private void renderCell(LinearLayout cell, LocalDate date, LocalDate today, Backup.Day day, Set<Training.Part> parts) {
         cell.removeAllViews();
         cell.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         cell.setPadding(0, ui.dp(2), 0, ui.dp(1));
         boolean active = date.equals(selected);
         boolean current = date.equals(today);
-        TextView number = ui.text(Integer.toString(date.getDayOfMonth()), 14, active ? Ui.SURFACE : Ui.INK, current || active);
+        TextView number = ui.text(Integer.toString(date.getDayOfMonth()), 14, active ? Color.WHITE : ui.ink, current || active);
         number.setGravity(Gravity.CENTER);
         number.setIncludeFontPadding(false);
         cell.addView(number, new LinearLayout.LayoutParams(-1, -2));
-        String weight = day == null || day.weight() == null ? "" : Ui.number(day.weight());
+        String weight = day.weight() == null ? "" : Ui.number(day.weight());
         StringBuilder shortParts = new StringBuilder();
         ArrayList<String> fullParts = new ArrayList<>();
-        if (day != null) for (Training.Part part : Training.Part.values()) {
-            if (!day.parts().contains(part)) continue;
+        for (Training.Part part : Training.Part.values()) {
+            if (!parts.contains(part)) continue;
             if (shortParts.length() == 5) shortParts.append('\n');
             shortParts.append(part.mark);
             fullParts.add(part.label);
         }
         if (!weight.isEmpty()) {
-            TextView kg = ui.text(weight, 10, active ? Ui.CITRON : WEIGHT, true);
+            TextView kg = ui.text(weight, 10, active ? ui.citron : weightColor, true);
             kg.setGravity(Gravity.CENTER);
             kg.setSingleLine(true);
             kg.setIncludeFontPadding(false);
             cell.addView(kg, new LinearLayout.LayoutParams(-1, -2));
         }
         if (shortParts.length() > 0) {
-            TextView tags = ui.text(shortParts, 9, active ? LIGHT_PART : PART, true);
+            TextView tags = ui.text(shortParts, 9, active ? LIGHT_PART : partColor, true);
             tags.setGravity(Gravity.CENTER);
             tags.setIncludeFontPadding(false);
             cell.addView(tags, new LinearLayout.LayoutParams(-1, -2));
@@ -157,17 +170,16 @@ final class CalendarPage {
         cell.setContentDescription(date + (current ? "，今天" : "") + (weight.isEmpty() ? "" : "，" + weight + " kg")
                 + (fullParts.isEmpty() ? "" : "，训练部位 " + String.join("、", fullParts)));
         cell.setSelected(active);
-        if (!active) ui.click(cell, current ? Ui.SAGE : Ui.SURFACE, 8, 0, () -> select(date));
-        else cell.setBackground(ui.shape(Ui.FOREST, 8, 0));
+        if (!active) ui.click(cell, current ? ui.sage : ui.surface, 8, 0, () -> select(date));
+        else cell.setBackground(ui.shape(ui.forest, 8, 0));
     }
 
-    private void editDay(LinearLayout body, Backup.Data data, LocalDate today, LinearLayout activeCell) {
+    private void editDay(LinearLayout body, Backup.Day day, Set<Training.Part> parts,
+                         LocalDate today, LinearLayout activeCell, LinearLayout analysisCard) {
         LocalDate date = selected;
         LinearLayout card = ui.card();
         ui.heading(card, date.equals(today) ? "今天 · " + DAY.format(date) : DAY.format(date));
-        Backup.Day empty = new Backup.Day(null, EnumSet.noneOf(Training.Part.class));
-        Backup.Day day = data.days().getOrDefault(date, empty);
-        card.addView(ui.text("体重（kg）", 14, WEIGHT, true));
+        card.addView(ui.text("体重（kg）", 14, weightColor, true));
         EditText weight = ui.field("体重（kg，可留空）", day.weight() == null ? "" : Ui.weight(day.weight()),
                 InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL, 16);
         weight.setImeOptions(EditorInfo.IME_ACTION_DONE);
@@ -176,10 +188,13 @@ final class CalendarPage {
                 String text = weight.getText().toString().strip();
                 Double value = text.isEmpty() ? null : Ui.decimal(text);
                 Backup.Data latest = app.store.data();
-                Backup.Day replacement = new Backup.Day(value, latest.days().getOrDefault(date, empty).parts());
-                if (app.save(latest.withDay(date, replacement))) {
+                Backup.Day stored = latest.days().getOrDefault(date, EMPTY);
+                Backup.Day replacement = new Backup.Day(value, stored.parts(), stored.manualParts());
+                Backup.Data updated = latest.withDay(date, replacement);
+                if (app.save(updated)) {
                     app.hideKeyboard();
-                    renderCell(activeCell, date, today, replacement);
+                    renderCell(activeCell, date, today, replacement, latest.partsByDate().getOrDefault(date, Set.of()));
+                    weightAnalysis.render(analysisCard, updated);
                     app.toast("体重已保存");
                 }
             } catch (IllegalArgumentException invalid) {
@@ -197,35 +212,61 @@ final class CalendarPage {
         weightRow.addView(ui.button("保存体重", false, saveWeight));
         card.addView(weightRow);
         ui.gap(card, 9);
-        card.addView(ui.text("训练部位", 14, PART, true));
+        LinearLayout partControls = ui.column();
+        card.addView(partControls);
+        renderParts(partControls, date, today, activeCell, day, parts);
+        ui.addCard(body, card);
+    }
+
+    private void renderParts(LinearLayout controls, LocalDate date, LocalDate today, LinearLayout activeCell,
+                             Backup.Day day, Set<Training.Part> parts) {
+        controls.removeAllViews();
+        TextView status = ui.text(day.manualParts() ? "训练部位 · 手动" : "训练部位 · 自动", 14, partColor, true);
+        controls.addView(status);
         LinearLayout row = null;
         int index = 0;
         for (Training.Part part : Training.Part.values()) {
-            if (part == Training.Part.ARMS && !day.parts().contains(part)) continue;
+            if (part == Training.Part.ARMS && !parts.contains(part)) continue;
             if (index % 3 == 0 || part == Training.Part.ARMS) {
                 row = ui.row();
-                card.addView(row);
+                controls.addView(row);
             }
             index++;
             CheckBox check = new CheckBox(app);
             check.setText(part.label);
-            check.setTextColor(PART);
-            check.setChecked(day.parts().contains(part));
+            check.setTextColor(partColor);
+            check.setChecked(parts.contains(part));
             check.setMinimumHeight(ui.dp(43));
             check.setOnClickListener(view -> {
-                Backup.Data latest = app.store.data();
-                Backup.Day stored = latest.days().getOrDefault(date, empty);
-                EnumSet<Training.Part> parts = EnumSet.noneOf(Training.Part.class);
-                parts.addAll(stored.parts());
-                if (check.isChecked()) parts.add(part);
-                else parts.remove(part);
-                var replacement = new Backup.Day(stored.weight(), parts);
-                if (app.save(latest.withDay(date, replacement))) renderCell(activeCell, date, today, replacement);
-                else check.setChecked(stored.parts().contains(part));
+                EnumSet<Training.Part> manual = EnumSet.noneOf(Training.Part.class);
+                manual.addAll(parts);
+                if (check.isChecked()) manual.add(part);
+                else manual.remove(part);
+                if (!saveParts(controls, date, today, activeCell, manual, true)) check.setChecked(parts.contains(part));
             });
             row.addView(check, new LinearLayout.LayoutParams(0, -2, 1));
         }
-        ui.addCard(body, card);
+        LinearLayout actions = ui.row();
+        if (!day.manualParts() || !parts.isEmpty()) actions.addView(ui.chip("清空部位", false,
+                () -> saveParts(controls, date, today, activeCell, Set.of(), true)));
+        if (day.manualParts()) {
+            if (actions.getChildCount() > 0) ui.gap(actions, 6);
+            actions.addView(ui.chip("恢复自动", false,
+                    () -> saveParts(controls, date, today, activeCell, Set.of(), false)));
+        }
+        controls.addView(actions);
+    }
+
+    private boolean saveParts(LinearLayout controls, LocalDate date, LocalDate today, LinearLayout activeCell,
+                              Set<Training.Part> parts, boolean override) {
+        Backup.Data latest = app.store.data();
+        Backup.Day day = new Backup.Day(latest.days().getOrDefault(date, EMPTY).weight(), parts, override);
+        Backup.Data replacement = latest.withDay(date, day);
+        if (!app.save(replacement)) return false;
+        Set<Training.Part> effective = override ? parts : replacement.partsByDate().getOrDefault(date, Set.of());
+        renderCell(activeCell, date, today, day, effective);
+        renderParts(controls, date, today, activeCell, day, effective);
+        return true;
     }
 
     private void sessions(LinearLayout body, Backup.Data data) {
@@ -237,9 +278,10 @@ final class CalendarPage {
             LinearLayout row = ui.card();
             ArrayList<String> names = new ArrayList<>();
             for (Training.ExerciseLog log : session.exercises()) names.add(log.exercise().label);
-            row.addView(ui.text(String.join("、", names), 16, Ui.INK, true));
+            row.addView(ui.text(String.join("、", names), 16, ui.ink, true));
+            if (session.start() != null) ui.note(row, TrainingPage.timeRange(session));
             ui.note(row, session.exercises().size() + " 个动作 · " + session.setCount() + " 个正式组");
-            ui.click(row, Ui.SURFACE, 16, Ui.LINE, () -> app.training.session(session, this::show));
+            ui.click(row, ui.surface, 16, ui.line, () -> app.training.session(session, this::show));
             ui.addCard(body, row);
         }
     }

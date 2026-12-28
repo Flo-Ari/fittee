@@ -3,6 +3,7 @@ package com.fittee.app;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -20,9 +21,17 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 public final class MainActivity extends Activity {
+    enum Appearance {
+        LIGHT("浅色"), DARK("深色"), SYSTEM("跟随系统");
+
+        final String label;
+
+        Appearance(String label) { this.label = label; }
+    }
+
     enum Tab {
         CALENDAR("日历", "calendar"), TRAINING("健身", "training"),
-        FOOD("食物", "food"), SETTINGS("设置", "settings");
+        FOOD("热量", "food"), SETTINGS("设置", "settings");
 
         final String label;
         final String glyph;
@@ -34,6 +43,7 @@ public final class MainActivity extends Activity {
     }
 
     private Ui ui;
+    Appearance appearance;
     LocalStore store;
     CalendarPage calendar;
     TrainingPage training;
@@ -50,6 +60,12 @@ public final class MainActivity extends Activity {
     private final ExecutorService background = Executors.newFixedThreadPool(3);
 
     @Override public void onCreate(Bundle state) {
+        var preferences = getSharedPreferences("appearance", MODE_PRIVATE);
+        appearance = Appearance.valueOf(preferences.getString("mode", Appearance.SYSTEM.name()));
+        boolean systemDark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        boolean dark = appearance == Appearance.DARK || (appearance == Appearance.SYSTEM && systemDark);
+        setTheme(dark ? R.style.Theme_Fittee_Dark : R.style.Theme_Fittee);
         super.onCreate(state);
         ui = new Ui(this);
         setup();
@@ -72,22 +88,32 @@ public final class MainActivity extends Activity {
         training.migrateOldState();
         if (initial == Tab.SETTINGS && state != null) settings.resume(state.getString("page"));
         if (initial == Tab.TRAINING && state != null) training.resume(state.getString("page"));
+        if (state != null) pager.restoreScroll(state.getInt("scrollY"));
         settings.startUpdates();
+    }
+
+    void setAppearance(Appearance next) {
+        if (appearance == next) return;
+        if (getSharedPreferences("appearance", MODE_PRIVATE).edit().putString("mode", next.name()).commit()) {
+            recreate();
+        } else {
+            alert("保存失败", "无法保存外观设置，请检查设备可用空间。");
+        }
     }
 
     private void setup() {
         getWindow().setDecorFitsSystemWindows(false);
         getWindow().setStatusBarContrastEnforced(false);
         getWindow().setNavigationBarContrastEnforced(false);
-        WindowInsetsController bars = getWindow().getDecorView().getWindowInsetsController();
-        if (bars != null) {
-            int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            bars.setSystemBarsAppearance(light, light);
-        }
         root = ui.column();
-        root.setBackgroundColor(Ui.PAPER);
+        root.setBackgroundColor(ui.paper);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
+            WindowInsetsController bars = view.getWindowInsetsController();
+            if (bars != null) {
+                int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                bars.setSystemBarsAppearance(ui.dark ? 0 : light, light);
+            }
             var sides = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             var ime = insets.getInsets(WindowInsets.Type.ime());
             view.setPadding(sides.left, sides.top, sides.right, Math.max(sides.bottom, ime.bottom));
@@ -135,6 +161,10 @@ public final class MainActivity extends Activity {
         return pager.activeView(id);
     }
 
+    void resetScroll() {
+        pager.restoreScroll(0);
+    }
+
     LinearLayout previewTab(Tab next) {
         preview = ui.column();
         try {
@@ -161,22 +191,22 @@ public final class MainActivity extends Activity {
         LinearLayout header = ui.row();
         header.setPadding(ui.dp(16), ui.dp(8), ui.dp(19), ui.dp(7));
         if (back != null) {
-            Ui.Glyph backButton = new Ui.Glyph(this, "back", Ui.INK);
+            Ui.Glyph backButton = new Ui.Glyph(this, "back", ui.ink);
             backButton.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12));
             // The wrapper sets a large touch target around the 24dp glyph.
             LinearLayout hit = ui.row();
             hit.setGravity(Gravity.CENTER);
             hit.addView(backButton, new LinearLayout.LayoutParams(ui.dp(23), ui.dp(23)));
             hit.setContentDescription("返回");
-            ui.click(hit, Ui.SAGE, 13, 0, () -> { hideKeyboard(); back.run(); });
+            ui.click(hit, ui.sage, 13, 0, () -> { hideKeyboard(); back.run(); });
             header.addView(hit, new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)));
             ui.gap(header, 12);
         }
         LinearLayout labels = ui.column();
-        TextView heading = ui.text(title, back == null ? 28 : 24, Ui.INK, true);
+        TextView heading = ui.text(title, back == null ? 28 : 24, ui.ink, true);
         heading.setAccessibilityHeading(true);
         labels.addView(heading);
-        if (subtitle != null) labels.addView(ui.text(subtitle, 13, Ui.MUTED, false));
+        if (subtitle != null) labels.addView(ui.text(subtitle, 13, ui.muted, false));
         header.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
         if (headerAction != null) {
             ui.gap(header, 8);
@@ -202,7 +232,7 @@ public final class MainActivity extends Activity {
 
     void refreshNav() {
         nav.removeAllViews();
-        nav.setBackground(ui.shape(Ui.SURFACE, 0, Ui.LINE));
+        nav.setBackground(ui.shape(ui.surface, 0, ui.line));
         nav.setPadding(ui.dp(9), ui.dp(4), ui.dp(9), ui.dp(4));
         for (Tab item : Tab.values()) {
             boolean active = item == tab;
@@ -210,14 +240,14 @@ public final class MainActivity extends Activity {
             LinearLayout tile = ui.column();
             tile.setGravity(Gravity.CENTER);
             tile.setMinimumHeight(ui.dp(56));
-            Ui.Glyph glyph = new Ui.Glyph(this, item.glyph, active ? Ui.INK : Ui.MUTED);
+            Ui.Glyph glyph = new Ui.Glyph(this, item.glyph, active ? ui.ink : ui.muted);
             tile.addView(glyph, new LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)));
-            TextView label = ui.text(item.label + (update ? "  •" : ""), 12, active ? Ui.INK : Ui.MUTED, active);
+            TextView label = ui.text(item.label + (update ? "  •" : ""), 12, active ? ui.ink : ui.muted, active);
             label.setGravity(Gravity.CENTER);
             tile.addView(label);
             tile.setContentDescription(item.label + (update ? "，有新版" : ""));
             tile.setSelected(active);
-            ui.click(tile, active ? Ui.SAGE : Ui.SURFACE, 13, 0, () -> switchTab(item));
+            ui.click(tile, active ? ui.sage : ui.surface, 13, 0, () -> switchTab(item));
             LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, -2, 1);
             slot.setMargins(ui.dp(2), 0, ui.dp(2), 0);
             nav.addView(tile, slot);
@@ -273,6 +303,7 @@ public final class MainActivity extends Activity {
         super.onSaveInstanceState(state);
         state.putString("tab", tab.name());
         state.putString("page", page);
+        state.putInt("scrollY", pager.scrollY());
         if (store != null) {
             calendar.saveState(state);
             training.saveState(state);

@@ -34,6 +34,82 @@ public class DomainTest {
         assertEquals(1, state.sessions().get(0).setCount());
     }
 
+    @Test public void versionTwoMigratesManualPartsAndKeepsAmbiguousSessionBoundaries() throws Exception {
+        var oldDay = DATE.minusDays(1);
+        var bench = session(DATE, 1, BENCH, set(45, 8));
+        var pull = session(DATE, 2, PULLUP, set(0, 9));
+        var existing = Backup.Data.empty().withSession(bench).withSession(pull)
+                .withSession(session(oldDay, 3, BENCH, set(30, 8)))
+                .withDay(DATE, new Backup.Day(70d, Set.of()))
+                .withDay(oldDay, new Backup.Day(null, Set.of(Training.Part.ARMS)));
+        var legacy = Backup.object(Backup.utf8(Backup.encode(existing))).put("version", 2);
+        for (int i = 0; i < legacy.getJSONArray("days").length(); i++) {
+            legacy.getJSONArray("days").getJSONObject(i).remove("manualParts");
+        }
+        var migrated = Backup.decode(bytes(legacy.toString()));
+        assertEquals(existing.sessions(), migrated.sessions());
+        assertFalse(migrated.days().get(DATE).manualParts());
+        assertTrue(migrated.days().get(oldDay).manualParts());
+        assertEquals(Set.of(Training.Part.CHEST, Training.Part.BACK), migrated.partsByDate().get(DATE));
+        assertEquals(Set.of(Training.Part.ARMS), migrated.partsByDate().get(oldDay));
+    }
+
+    @Test public void explicitEmptyOverrideSurvivesRestoreThenAllowsAutomaticUpdates() throws Exception {
+        var bench = session(DATE, 1, BENCH, set(45, 8));
+        var moved = new Training.Session(bench.id(), DATE.plusDays(1), bench.savedAt(),
+                LocalTime.of(23, 50), LocalTime.of(0, 20), bench.exercises());
+        var covered = Backup.Data.empty().withSession(bench).withDay(DATE, new Backup.Day(null, Set.of(), true));
+        var restored = Backup.decode(Backup.encode(covered));
+        assertEquals(covered, restored);
+        assertTrue(restored.days().get(DATE).manualParts());
+        assertEquals(Set.of(), restored.partsByDate().get(DATE));
+        var automatic = restored.withDay(DATE, new Backup.Day(null, Set.of(), false));
+        assertFalse(automatic.days().containsKey(DATE));
+        assertEquals(Set.of(Training.Part.CHEST), automatic.partsByDate().get(DATE));
+        var edited = automatic.withSession(moved);
+        assertFalse(edited.partsByDate().containsKey(DATE));
+        assertTrue(edited.sessions().get(0).overnight());
+        assertEquals(Set.of(Training.Part.CHEST), edited.partsByDate().get(DATE.plusDays(1)));
+        assertTrue(edited.withoutSession(bench.id()).partsByDate().isEmpty());
+    }
+
+    @Test public void weightMonthsUseChronologicalEndpointsAndOmitMissingMonths() {
+        var dec1 = LocalDate.of(2025, 12, 1);
+        var dec20 = LocalDate.of(2025, 12, 20);
+        var feb5 = LocalDate.of(2026, 2, 5);
+        var state = Backup.Data.empty()
+                .withDay(feb5, new Backup.Day(80d, Set.of()))
+                .withDay(dec20, new Backup.Day(77d, Set.of()))
+                .withDay(dec1, new Backup.Day(70d, Set.of()))
+                .withDay(dec1.plusDays(1), new Backup.Day(90d, Set.of()));
+        var entries = WeightHistory.entries(state);
+        assertEquals(dec1, entries.get(0).date());
+        var months = WeightHistory.months(entries);
+        assertEquals(List.of(java.time.YearMonth.of(2025, 12), java.time.YearMonth.of(2026, 2)),
+                months.stream().map(WeightHistory.Month::month).toList());
+        assertEquals(10, months.get(0).percent(), 0.001);
+        assertNull(months.get(1).percent());
+        assertEquals(80, WeightHistory.latest(state).kg(), 0.001);
+        var revised = state.withDay(dec20, new Backup.Day(63d, Set.of()));
+        assertEquals(-10, WeightHistory.months(WeightHistory.entries(revised)).get(0).percent(), 0.001);
+    }
+
+    @Test public void energyEstimatesUseKilogramsCentimetersMinutesAndValidatedBounds() {
+        assertEquals(1648.75, EnergyEstimate.resting(70, 175, 30, EnergyEstimate.Profile.MALE), 0.001);
+        assertEquals(1482.75, EnergyEstimate.resting(70, 175, 30, EnergyEstimate.Profile.FEMALE), 0.001);
+        var moderate = EnergyEstimate.Activity.ELLIPTICAL.intensities.get(0);
+        assertEquals("02048", moderate.code());
+        assertEquals(175, EnergyEstimate.activity(70, 30, moderate), 0.001);
+        assertEquals(315, EnergyEstimate.activity(70, 30, EnergyEstimate.Activity.ELLIPTICAL.intensities.get(1)), 0.001);
+        assertEquals(122.5, EnergyEstimate.activity(70, 30, EnergyEstimate.Activity.STRENGTH.intensities.get(0)), 0.001);
+        assertThrows(IllegalArgumentException.class, () -> EnergyEstimate.activity(70, 0, moderate));
+        assertThrows(IllegalArgumentException.class, () -> EnergyEstimate.activity(70, 1440.1, moderate));
+        assertThrows(IllegalArgumentException.class, () -> EnergyEstimate.activity(Double.NaN, 30, moderate));
+        assertThrows(IllegalArgumentException.class, () -> EnergyEstimate.resting(70, 175, 18, EnergyEstimate.Profile.MALE));
+        assertThrows(IllegalArgumentException.class, () -> EnergyEstimate.resting(70, 301, 30, EnergyEstimate.Profile.FEMALE));
+        assertThrows(IllegalArgumentException.class, () -> EnergyEstimate.resting(1, 50, 78, EnergyEstimate.Profile.FEMALE));
+    }
+
     @Test public void loadedTrendUsesHeaviestSetAndHigherRepsForTies() {
         var old = session(DATE.minusDays(1), 3, BENCH, set(20, 40), set(60, 8), set(60, 9));
         var sameDay = session(DATE, 5, BENCH, set(60, 3), set(65, 3));
@@ -64,7 +140,7 @@ public class DomainTest {
         byte[] backup = Backup.encode(data);
         assertEquals(data, Backup.decode(backup));
         JSONObject original = Backup.object(Backup.utf8(backup));
-        var wrongVersion = new JSONObject(original.toString()).put("version", 3);
+        var wrongVersion = new JSONObject(original.toString()).put("version", 4);
         assertThrows(JSONException.class, () -> Backup.decode(bytes(wrongVersion.toString())));
         var duplicateDay = new JSONObject(original.toString());
         duplicateDay.getJSONArray("days").put(duplicateDay.getJSONArray("days").get(0));
@@ -127,7 +203,7 @@ public class DomainTest {
                         slope(10, 3.5, 120), slope(10, 3.5, 300), slope(10, 4, 240)))));
         var second = new Training.Session(UUID.randomUUID().toString(), DATE.plusDays(1), 2, List.of(
                 new Training.ExerciseLog(incline, List.of(slope(10, 3.5, 180), slope(12, 3.5, 600)))));
-        TrendView.Chart chart = TrendView.charts(incline, Training.history(List.of(second, first), incline)).get(0);
+        TrendView.Chart chart = TrendView.charts(incline, Training.history(List.of(second, first), incline), false).get(0);
         assertEquals("爬坡时间（分钟）", chart.label());
         assertEquals(List.of(DATE, DATE.plusDays(1)), chart.dates());
         assertEquals(3, chart.series().size());

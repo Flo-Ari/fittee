@@ -53,37 +53,57 @@ final class SettingsPage {
             backupControls(body);
             ui.gap(body, 6);
             ui.heading(body, "偏好");
-            action(body, "每周起始日", app.store.data().mondayFirst() ? "星期一" : "星期日", this::weekStart);
-            action(body, "视觉服务", "配置拍照识别的服务、密钥和模型", this::visionSettings);
+            appearanceControls(body);
+            weekStart(body);
+            action(body, "视觉服务", true, this::visionSettings);
         });
     }
 
-    private void action(LinearLayout parent, String label, String detail, Runnable run) {
+    private void action(LinearLayout parent, String label, boolean navigates, Runnable run) {
         LinearLayout card = ui.card();
-        LinearLayout cap = ui.row();
-        cap.addView(ui.text(label, 16, Ui.INK, true));
-        LinearLayout labels = ui.column();
-        labels.addView(cap);
-        ui.note(labels, detail);
         LinearLayout row = ui.row();
-        row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
-        row.addView(new Ui.Glyph(app, "chevron", Ui.MUTED), new LinearLayout.LayoutParams(ui.dp(19), ui.dp(19)));
+        row.addView(ui.text(label, 16, ui.ink, true), new LinearLayout.LayoutParams(0, -2, 1));
+        if (navigates) row.addView(new Ui.Glyph(app, "chevron", ui.muted),
+                new LinearLayout.LayoutParams(ui.dp(19), ui.dp(19)));
         card.addView(row);
-        card.setContentDescription(label + "，" + detail);
-        ui.click(card, Ui.SURFACE, 16, Ui.LINE, run);
+        card.setMinimumHeight(ui.dp(48));
+        ui.click(card, ui.surface, 16, ui.line, run);
         ui.addCard(parent, card);
     }
 
-    private void weekStart() {
-        int index = app.store.data().mondayFirst() ? 0 : 1;
-        new AlertDialog.Builder(app).setTitle("每周起始日")
-                .setSingleChoiceItems(new String[]{"星期一", "星期日"}, index, (dialog, choice) -> {
-                    Backup.Data current = app.store.data();
-                    if (app.save(current.withWeekStart(choice == 0))) {
-                        dialog.dismiss();
-                        show();
-                    }
-                }).setNegativeButton("取消", null).show();
+    private LinearLayout controlCard(LinearLayout body, String title) {
+        LinearLayout card = ui.card();
+        card.addView(ui.text(title, 16, ui.ink, true));
+        ui.gap(card, 8);
+        LinearLayout row = ui.row();
+        card.addView(row);
+        ui.addCard(body, card);
+        return row;
+    }
+
+    private void addOption(LinearLayout row, TextView button) {
+        if (row.getChildCount() > 0) ui.gap(row, 6);
+        ui.pad(button, 4, 6);
+        row.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
+    }
+
+    private void appearanceControls(LinearLayout body) {
+        LinearLayout row = controlCard(body, "外观");
+        for (MainActivity.Appearance option : MainActivity.Appearance.values()) {
+            addOption(row, ui.chip(option.label, app.appearance == option, () -> app.setAppearance(option)));
+        }
+    }
+
+    private void weekStart(LinearLayout body) {
+        LinearLayout row = controlCard(body, "每周起始日");
+        boolean monday = app.store.data().mondayFirst();
+        addOption(row, ui.chip("星期一", monday, () -> setWeekStart(true)));
+        addOption(row, ui.chip("星期日", !monday, () -> setWeekStart(false)));
+    }
+
+    private void setWeekStart(boolean monday) {
+        Backup.Data current = app.store.data();
+        if (current.mondayFirst() != monday && app.save(current.withWeekStart(monday))) show();
     }
 
     void visionSettings() {
@@ -131,7 +151,7 @@ final class SettingsPage {
                 }
             }));
             ui.gap(body, 7);
-            body.addView(ui.button("清除凭据", Ui.PAPER, Ui.RUST, () -> new AlertDialog.Builder(app)
+            body.addView(ui.button("清除凭据", ui.paper, ui.rust, () -> new AlertDialog.Builder(app)
                     .setTitle("清除本机视觉服务配置？").setNegativeButton("取消", null)
                     .setPositiveButton("清除", (dialog, which) -> {
                         try {
@@ -146,42 +166,44 @@ final class SettingsPage {
     }
 
     private void field(LinearLayout card, String label, EditText entry) {
-        card.addView(ui.text(label, 15, Ui.INK, true));
+        card.addView(ui.text(label, 15, ui.ink, true));
         card.addView(entry);
         ui.gap(card, 10);
     }
 
     private void backupControls(LinearLayout body) {
-        action(body, "导出备份", "使用系统文件界面保存至设备或云盘", this::exportFile);
-        action(body, "从文件恢复", "选择备份文件，预览后确认恢复", this::importFile);
-        action(body, "本机快照", "找回恢复操作之前的数据", this::snapshots);
-        for (BackupDrive drive : BackupDrive.values()) {
-            action(body, drive.label, drive.launchIntent(app) == null ? "需安装云盘应用" : "上传新备份或从云盘恢复",
-                    () -> drive(drive));
-        }
+        action(body, "导出备份", false, this::exportFile);
+        action(body, "从文件恢复", false, this::importFile);
+        action(body, "本机快照", true, this::snapshots);
+        for (BackupDrive drive : BackupDrive.values()) driveControls(body, drive);
     }
 
-    private void drive(BackupDrive drive) {
-        app.screen("drive/" + drive.name(), drive.label, null, this::show, body -> {
-            if (drive.launchIntent(app) == null) {
-                ui.note(body, "请先安装并登录 " + drive.label + "，然后返回。也可从系统文件导入已下载的备份。");
-                return;
+    private void driveControls(LinearLayout body, BackupDrive drive) {
+        LinearLayout row = controlCard(body, drive.label);
+        addOption(row, ui.chip("上传新备份", false, () -> {
+            if (driveInstalled(drive)) shareBackup(drive);
+        }));
+        addOption(row, ui.chip("恢复备份", false, () -> {
+            if (!driveInstalled(drive)) return;
+            new AlertDialog.Builder(app).setTitle("从 " + drive.label + " 选择备份")
+                    .setMessage("在文件选择器的侧栏打开 " + drive.label + "。读取并校验后会显示恢复预览。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("选择文件", (dialog, which) -> openPicker(backupPicker(), drive.request)).show();
+        }));
+        addOption(row, ui.chip("打开云盘", false, () -> {
+            if (!driveInstalled(drive)) return;
+            try {
+                app.startActivity(drive.launchIntent(app));
+            } catch (RuntimeException error) {
+                app.alert("无法打开云盘", "请检查云盘应用是否已安装。");
             }
-            action(body, "上传新备份", "在云盘中选择账号和上传位置", () -> shareBackup(drive));
-            action(body, "恢复备份", "在系统文件选择器中选择此云盘", () -> {
-                new AlertDialog.Builder(app).setTitle("从 " + drive.label + " 选择备份")
-                        .setMessage("在文件选择器的侧栏打开 " + drive.label + "。读取并校验后会显示恢复预览。")
-                        .setNegativeButton("取消", null)
-                        .setPositiveButton("选择文件", (dialog, which) -> openPicker(backupPicker(), drive.request)).show();
-            });
-            action(body, "打开云盘", "查看上传结果或管理已有备份", () -> {
-                try {
-                    app.startActivity(drive.launchIntent(app));
-                } catch (RuntimeException error) {
-                    app.alert("无法打开云盘", "请检查云盘应用是否已安装。");
-                }
-            });
-        });
+        }));
+    }
+
+    private boolean driveInstalled(BackupDrive drive) {
+        if (drive.launchIntent(app) != null) return true;
+        app.alert("需要 " + drive.label, "请先安装并登录 " + drive.label + "。已下载的备份可用「从文件恢复」。");
+        return false;
     }
 
     private void shareBackup(BackupDrive drive) {
@@ -207,9 +229,8 @@ final class SettingsPage {
     }
 
     void resume(String page) {
-        if (page == null) return;
-        if (page.equals("snapshots")) snapshots();
-        if (page.startsWith("drive/")) drive(BackupDrive.valueOf(page.substring(6)));
+        if ("snapshots".equals(page)) snapshots();
+        if ("vision".equals(page)) visionSettings();
     }
 
     private void exportFile() {
@@ -283,7 +304,7 @@ final class SettingsPage {
                 String stamp = name.length() > 23 ? name.substring(0, 23) : name;
                 String label = stamp.length() == 23 ? stamp.substring(0, 10) + " "
                         + stamp.substring(11, 19).replace('-', ':') : stamp;
-                action(body, label, "预览并恢复快照", () -> readBackup("本机快照", () -> LocalStore.readSnapshot(file)));
+                action(body, label, false, () -> readBackup("本机快照", () -> LocalStore.readSnapshot(file)));
             }
         });
     }
@@ -301,7 +322,7 @@ final class SettingsPage {
 
     private void preview(String source, Backup.Data incoming) {
         long weights = incoming.days().values().stream().filter(day -> day.weight() != null).count();
-        long parts = incoming.days().values().stream().filter(day -> !day.parts().isEmpty()).count();
+        long parts = incoming.days().values().stream().filter(Backup.Day::manualParts).count();
         long sets = incoming.sessions().stream().mapToLong(Training.Session::setCount).sum();
         int training = incoming.sessions().size();
         String message = String.format(Locale.ROOT,
@@ -321,6 +342,7 @@ final class SettingsPage {
             return null;
         }, value -> {
             wait.dismiss();
+            app.training.resetSession();
             app.toast("恢复完成");
             show();
         }, error -> {
@@ -332,12 +354,11 @@ final class SettingsPage {
     private void updateControls(LinearLayout body) {
         LinearLayout card = ui.card();
         LinearLayout row = ui.row();
-        row.addView(ui.text("v" + installedVersion, 21, Ui.INK, true), new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(ui.text("v" + installedVersion, 21, ui.ink, true), new LinearLayout.LayoutParams(0, -2, 1));
         TextView check = ui.button(checking ? "正在检查…" : "检查更新", false, this::checkUpdates);
         check.setEnabled(!checking && !loadingCache && !updateBusy);
         row.addView(check);
         card.addView(row);
-        ui.note(card, updateStatus);
         if (available != null && !available.manifest().equals(downloaded)) {
             Updates.Release release = available;
             ui.gap(card, 6);
@@ -351,10 +372,11 @@ final class SettingsPage {
             card.addView(ui.button("清除更新缓存", false, this::clearUpdateCache));
         }
         if (updateBusy) {
-            TextView status = ui.text("正在处理更新…", 14, Ui.MUTED, false);
+            TextView status = ui.text("正在处理更新…", 14, ui.muted, false);
             status.setId(R.id.update_progress);
             card.addView(status);
         }
+        ui.note(card, updateStatus);
         ui.addCard(body, card);
     }
 
@@ -497,7 +519,7 @@ final class SettingsPage {
         android.widget.ProgressBar spinner = new android.widget.ProgressBar(app);
         layout.addView(spinner, new LinearLayout.LayoutParams(ui.dp(32), ui.dp(32)));
         ui.gap(layout, 12);
-        layout.addView(ui.text(label, 16, Ui.INK, false));
+        layout.addView(ui.text(label, 16, ui.ink, false));
         return new AlertDialog.Builder(app).setView(layout).setCancelable(false).show();
     }
 }
