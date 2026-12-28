@@ -543,6 +543,7 @@ final class TrainingPage {
             window.setFillViewport(true);
             TrendView view = new TrendView(app, ui, chart);
             window.addView(view, new HorizontalScrollView.LayoutParams(view.minimumWidth(), ui.dp(125)));
+            window.setOnScrollChangeListener((source, x, y, oldX, oldY) -> view.invalidate());
             body.addView(window);
             window.post(() -> window.scrollTo(view.getWidth(), 0));
             if (exercise.kind == Training.Kind.INCLINE) for (TrendView.Series series : chart.series()) {
