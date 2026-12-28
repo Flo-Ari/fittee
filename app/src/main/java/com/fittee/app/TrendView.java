@@ -5,8 +5,8 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.DashPathEffect;
 import android.graphics.Paint;
-import android.graphics.Rect;
 import android.view.View;
+import android.widget.HorizontalScrollView;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -28,7 +28,6 @@ final class TrendView extends View {
     private final Chart chart;
     private final Ui ui;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Rect visible = new Rect();
     private final DashPathEffect dashes;
     private final double min;
     private final double range;
@@ -110,7 +109,15 @@ final class TrendView extends View {
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        if (chart.series().isEmpty() || !getLocalVisibleRect(visible)) return;
+        if (chart.series().isEmpty()) return;
+        // Display lists can be recorded while this chart is below the vertical viewport.
+        // Only the horizontal chart viewport should affect the chart's drawing commands.
+        int visibleLeft = 0;
+        int visibleRight = getWidth();
+        if (getParent() instanceof HorizontalScrollView window) {
+            visibleLeft = window.getScrollX();
+            visibleRight = visibleLeft + window.getWidth();
+        }
         float top = ui.dp(13);
         float bottom = getHeight() - ui.dp(30);
         if (bottom <= top) return;
@@ -138,11 +145,11 @@ final class TrendView extends View {
             for (Point point : series.points()) {
                 float x = slots == 1 ? (start + end) / 2 : start + step * point.position();
                 float y = bottom - (float) ((point.measure() - min) / range) * (bottom - top);
-                if (x >= visible.left - ui.dp(5)) {
+                if (x >= visibleLeft - ui.dp(5)) {
                     if (prior) canvas.drawLine(priorX, priorY, x, y, paint);
                     canvas.drawCircle(x, y, ui.dp(3), paint);
                 }
-                if (x > visible.right + ui.dp(5)) break;
+                if (x > visibleRight + ui.dp(5)) break;
                 priorX = x;
                 priorY = y;
                 prior = true;
@@ -156,16 +163,16 @@ final class TrendView extends View {
             if (i % interval != 0 && i != slots - 1) continue;
             if (interval > 1 && i == slots - 2 && i > 0) continue;
             float x = slots == 1 ? (start + end) / 2 : start + i * step;
-            if (x < visible.left || x > visible.right) continue;
+            if (x < visibleLeft || x > visibleRight) continue;
             String day = DATE.format(chart.dates().get(i));
             canvas.drawText(day, Math.min(getWidth() - paint.measureText(day), x - paint.measureText(day) / 2),
                     getHeight() - ui.dp(8), paint);
         }
         // Draw the scale at the viewport edge so reaching older points retains the units and range.
         paint.setColor(Ui.SURFACE);
-        canvas.drawRect(visible.left, 0, visible.left + axisWidth - ui.dp(5), bottom + ui.dp(7), paint);
+        canvas.drawRect(visibleLeft, 0, visibleLeft + axisWidth - ui.dp(5), bottom + ui.dp(7), paint);
         paint.setColor(Ui.MUTED);
-        canvas.drawText(high, visible.left, top + ui.dp(4), paint);
-        canvas.drawText(low, visible.left, bottom + ui.dp(4), paint);
+        canvas.drawText(high, visibleLeft, top + ui.dp(4), paint);
+        canvas.drawText(low, visibleLeft, bottom + ui.dp(4), paint);
     }
 }

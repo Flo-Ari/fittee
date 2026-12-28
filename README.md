@@ -36,7 +36,7 @@ Fittee 是一款简体中文 Android 应用，面向力量训练记录、体重�
 
 ```sh
 python3 tools/prepare_android_update.py app/build/outputs/apk/release/app-release.apk \
-  v0.2.0 out/android --build-tools "$ANDROID_HOME/build-tools/35.0.0"
+  v0.2.1 out/android --build-tools "$ANDROID_HOME/build-tools/35.0.0"
 ```
 
 附件包括 `fittee.apk`、`android-update.json` 和 `SHA256SUMS`。面向用户的 APK 通过 `Flo-Ari/fittee` 的 GitHub Releases 发布。应用读取最新 Release 的清单，核对标签、应用标识、APK 大小、SHA-256、版本和签名证书，再交由系统安装界面确认安装。

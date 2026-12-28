@@ -3,6 +3,8 @@ package com.fittee.app;
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.InputDevice;
@@ -139,10 +141,52 @@ public final class DeviceChecks extends Instrumentation {
             assertTrue(migrated.setCount() == 2 && migrated.exercises().size() == 1
                     && migrated.exercises().get(0).exercise() == Training.Exercise.LAT_PULLDOWN
                     && migrated.start() == null, "legacy migration changed completed groups or invented data");
+            testChartBelowViewport(activity);
         } finally {
             activity.store.save(original);
             runOnMainSync(activity::finish);
         }
+    }
+
+    private void testChartBelowViewport(MainActivity activity) {
+        Ui ui = new Ui(activity);
+        TrendView[] chart = new TrendView[1];
+        runOnMainSync(() -> activity.screen("chart-test", "训练分析", null, null, body -> {
+            ui.gap(body, 1600);
+            var point = new TrendView.Point(0, 9.5);
+            var line = new TrendView.Series("10% · 4.5 km/h", Ui.FOREST, java.util.List.of(point));
+            var model = new TrendView.Chart("爬坡时间（分钟）", java.util.List.of(LocalDate.of(2026, 2, 9)),
+                    java.util.List.of(line));
+            chart[0] = new TrendView(activity, ui, model);
+            var window = new android.widget.HorizontalScrollView(activity);
+            window.setFillViewport(true);
+            window.addView(chart[0], new android.widget.HorizontalScrollView.LayoutParams(-1, ui.dp(125)));
+            body.addView(window);
+        }));
+        waitForIdleSync();
+        Rect visible = new Rect();
+        runOnMainSync(() -> {
+            var root = (LinearLayout) ((android.view.ViewGroup) activity.findViewById(android.R.id.content)).getChildAt(0);
+            var pages = (TabPager) root.getChildAt(0);
+            var screen = (LinearLayout) pages.getChildAt(0);
+            var scroll = (ScrollView) screen.getChildAt(1);
+            scroll.scrollTo(0, scroll.getChildAt(0).getHeight());
+        });
+        SystemClock.sleep(350);
+        runOnMainSync(() -> chart[0].getGlobalVisibleRect(visible));
+        assertTrue(!visible.isEmpty(), "chart did not enter the viewport");
+        Bitmap screenshot = getUiAutomation().takeScreenshot();
+        assertTrue(screenshot != null, "no screen capture");
+        try {
+            for (int y = visible.top; y < visible.bottom; y++) {
+                for (int x = visible.left; x < visible.right; x++) {
+                    if (screenshot.getPixel(x, y) == Ui.FOREST) return;
+                }
+            }
+        } finally {
+            screenshot.recycle();
+        }
+        throw new AssertionError("the chart's data point did not draw after vertical scrolling");
     }
 
     private Bundle activityState(MainActivity activity) {
