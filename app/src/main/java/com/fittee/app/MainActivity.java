@@ -105,15 +105,15 @@ public final class MainActivity extends Activity {
         getWindow().setDecorFitsSystemWindows(false);
         getWindow().setStatusBarContrastEnforced(false);
         getWindow().setNavigationBarContrastEnforced(false);
-        WindowInsetsController bars = getWindow().getDecorView().getWindowInsetsController();
-        if (bars != null) {
-            int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            bars.setSystemBarsAppearance(ui.dark ? 0 : light, light);
-        }
         root = ui.column();
         root.setBackgroundColor(ui.paper);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
+            WindowInsetsController bars = view.getWindowInsetsController();
+            if (bars != null) {
+                int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                bars.setSystemBarsAppearance(ui.dark ? 0 : light, light);
+            }
             var sides = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             var ime = insets.getInsets(WindowInsets.Type.ime());
             view.setPadding(sides.left, sides.top, sides.right, Math.max(sides.bottom, ime.bottom));

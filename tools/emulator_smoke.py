@@ -95,6 +95,14 @@ class Device:
         self.call("shell", "am", "force-stop", "com.fittee.app")
         self.call("shell", "am", "start", "-W", "-n", "com.fittee.app/.MainActivity")
 
+    def see_selected(self, label):
+        for _ in range(3):
+            target = self.target(label, False, 0, True)
+            if target.get("selected") == "true":
+                return
+            time.sleep(.5)
+        raise AssertionError(f"{label!r} not selected")
+
     def screenshot(self, name):
         time.sleep(0.35)
         with (self.output / f"{name}.png").open("wb") as file:
@@ -316,20 +324,21 @@ def main():
     device.see("HTTPS 服务地址")
     device.tap("返回")
     device.tap("深色", search_scroll=True)
-    device.tap("深色", search_scroll=True)
-    assert device.find("深色")[0].get("selected") == "true"
+    device.see_selected("深色")
     device.screenshot("settings-dark")
     device.restart()
     device.screenshot("calendar-dark-after-restart")
     device.tap("设置", contains=True)
     device.tap("浅色", search_scroll=True)
-    assert device.find("浅色")[0].get("selected") == "true"
+    device.see_selected("浅色")
     device.screenshot("settings-light")
     device.tap("跟随系统", search_scroll=True)
-    assert device.find("跟随系统")[0].get("selected") == "true"
+    device.see_selected("跟随系统")
     device.call("shell", "cmd", "uimode", "night", "yes")
+    device.see_selected("跟随系统")
     device.screenshot("settings-system-dark")
     device.call("shell", "cmd", "uimode", "night", "no")
+    device.see_selected("跟随系统")
     device.screenshot("settings-system-light")
     print("Settings: direct version, update and backup controls", flush=True)
 
