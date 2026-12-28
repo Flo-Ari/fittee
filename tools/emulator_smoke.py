@@ -69,7 +69,7 @@ class Device:
         self.tap_node(target)
         self.call("shell", "input", "keyevent", "123")
         current = target.get("text", "")
-        if current:
+        if current and not target.get("showing-hint-text") == "true":
             self.call("shell", "input", "keyevent", *(["67"] * min(64, len(current))))
         self.call("shell", "input", "text", value)
 
@@ -99,67 +99,65 @@ def main():
     if earlier.month != date.fromisoformat(device.call("shell", "date", "+%F")).month:
         device.tap("上个月")
     device.tap(str(earlier), contains=True)
-    device.tap("体重与部位")
     device.type("体重（kg，可留空）", "68.4")
     device.back()
+    device.tap("保存体重")
     device.tap("胸")
-    device.tap("手臂")
-    device.tap("保存")
+    device.tap("二头")
     device.see("68.4 kg", contains=True)
-    device.tap("体重与部位")
     device.overwrite("68.8")
     device.back()
-    device.tap("保存")
+    device.tap("保存体重")
     state = device.state()
-    assert state["days"] == [{"date": str(earlier), "weightKg": 68.8, "parts": ["CHEST", "ARMS"]}]
+    assert state["days"] == [{"date": str(earlier), "weightKg": 68.8, "parts": ["CHEST", "BICEPS"]}]
+    assert device.find("回到今天")[0].get("enabled") == "true"
     device.screenshot("calendar-with-data")
-    print("Calendar: backdated weight insert and edit, multiple manual parts", flush=True)
+    device.tap("回到今天")
+    assert device.find("回到今天")[0].get("enabled") == "false"
+    print("Calendar: inline historical edit, independent parts, disabled return-to-today", flush=True)
 
-    device.tap("记录训练")
-    device.tap("添加动作")
-    device.tap("卧推")
-    device.tap("添加正式组")
-    device.type("重量（kg）", "40")
-    device.type("次数", "10")
-    device.tap("保存")
-    device.tap("添加正式组")
-    device.overwrite("55", 0)
-    device.overwrite("6", 1)
-    device.tap("保存")
-    device.tap("完成这个动作")
-    device.tap("保存训练")
-    device.see("68.8 kg", contains=True)
-    session = device.state()["sessions"]
-    assert len(session) == 1 and session[0]["exercises"][0]["sets"] == [
-        {"kg": 40, "reps": 10}, {"kg": 55, "reps": 6}]
-
-    device.tap("记录训练")
-    device.tap("添加动作")
-    device.tap("卧推")
-    device.see("第 2 组  ·  55 kg × 6 次")
-    device.tap("添加正式组")
-    device.type("重量（kg）", "60")
-    device.type("次数", "5")
-    device.tap("保存")
-    device.tap("完成这个动作")
-    device.tap("保存训练")
-    device.tap("训练")
-    device.tap("卧推")
+    device.tap("健身")
+    today = device.call("shell", "date", "+%F")
+    device.see("训练日期 " + today)
+    device.tap("哑铃平板卧推")
+    device.tap("收藏 哑铃平板卧推")
+    device.overwrite("2", 0)
+    device.overwrite("55", 1)
+    device.overwrite("6", 2)
+    device.back()
+    device.tap("保存记录")
+    first = device.state()["sessions"]
+    assert len(first) == 1 and first[0]["date"] == today
+    assert first[0]["exercises"][0]["sets"] == [{"kg": 55, "reps": 6}] * 2
+    assert "start" in first[0] and "end" in first[0]
+    device.tap("收藏")
+    device.see("哑铃平板卧推")
+    device.tap("新一次训练")
+    device.tap("哑铃平板卧推")
+    device.see("55 kg × 6 次", contains=True)
+    device.overwrite("60", 1)
+    device.overwrite("5", 2)
+    device.back()
+    device.tap("保存记录")
+    device.tap("分析")
     device.see("最重正式组（kg）")
+    device.tap("哑铃平板卧推 ›")
     device.see("最重组 · 60 kg × 5 次", contains=True)
     device.screenshot("training-trend")
-    print("Training: actual work sets, same-day prior session, max-weight trend", flush=True)
+    print("Training: direct entry, repeated sets, separate same-day sessions, history and trend", flush=True)
 
     device.tap("食物")
+    device.tap("收藏 米饭（熟）")
+    device.tap("收藏")
     device.tap("米饭（熟）")
     device.see("约 195 kcal")
     device.overwrite("2", 0)
     device.see("约 390 kcal")
     device.overwrite("80.5", 1)
     device.see("约 104.65 kcal")
-    device.back()
+    assert not device.find("数据来源", contains=True)
     device.screenshot("food-portion")
-    print("Food: 150 g serving, two portions, 80.5 g conversion", flush=True)
+    print("Food: favorite filter and portion conversion", flush=True)
 
     device.call("shell", "am", "force-stop", "com.fittee.app")
     device.call("shell", "am", "start", "-W", "-n", "com.fittee.app/.MainActivity")
@@ -167,8 +165,18 @@ def main():
         device.tap("上个月")
     device.tap(str(earlier), contains=True)
     device.see("68.8 kg", contains=True)
-    assert len(device.state()["sessions"]) == 2
-    print("Persistence: all entries survived a force-stop and cold start", flush=True)
+    state = device.state()
+    assert len(state["sessions"]) == 2
+    assert state["favorites"] == {"foods": ["米饭（熟）"], "exercises": ["BENCH"]}
+    print("Persistence: records and both favorite lists survived a force-stop and cold start", flush=True)
+
+    for label in ("检查更新", "导出备份", "从文件恢复", "本机快照", "Google Drive", "OneDrive"):
+        if label == "检查更新":
+            device.tap("设置", contains=True)
+        if not device.find(label, contains=True):
+            device.call("shell", "input", "swipe", "340", "1200", "341", "480", "450")
+        device.see(label, contains=True)
+    print("Settings: direct version, update and backup controls", flush=True)
 
 
 if __name__ == "__main__":

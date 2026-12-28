@@ -31,7 +31,6 @@ final class SettingsPage {
     private boolean loadingCache;
     private boolean checking;
     private boolean updateBusy;
-    private TextView progressLabel;
     private String updateStatus = "尚未检查";
 
     SettingsPage(MainActivity app, Ui ui) throws Exception {
@@ -47,29 +46,22 @@ final class SettingsPage {
 
     void show() {
         app.screen("settings", "设置", null, null, body -> {
+            ui.heading(body, "应用");
+            updateControls(body);
+            ui.gap(body, 6);
             ui.heading(body, "数据");
-            action(body, "备份与恢复", "导出到文件、恢复备份和本机快照", false, this::backup);
+            backupControls(body);
             ui.gap(body, 6);
             ui.heading(body, "偏好");
-            action(body, "每周起始日", app.store.data().mondayFirst() ? "星期一" : "星期日", false, this::weekStart);
-            action(body, "视觉服务", "配置拍照识别的服务、密钥和模型", false, this::visionSettings);
-            ui.gap(body, 6);
-            ui.heading(body, "应用");
-            action(body, "应用版本", hasUpdate() ? "当前 v" + installedVersion + " · 有新版" : "v" + installedVersion,
-                    hasUpdate(), this::version);
+            action(body, "每周起始日", app.store.data().mondayFirst() ? "星期一" : "星期日", this::weekStart);
+            action(body, "视觉服务", "配置拍照识别的服务、密钥和模型", this::visionSettings);
         });
     }
 
-    private void action(LinearLayout parent, String label, String detail, boolean dot, Runnable run) {
+    private void action(LinearLayout parent, String label, String detail, Runnable run) {
         LinearLayout card = ui.card();
         LinearLayout cap = ui.row();
         cap.addView(ui.text(label, 16, Ui.INK, true));
-        if (dot) {
-            ui.gap(cap, 6);
-            View badge = new View(app);
-            badge.setBackground(ui.shape(Ui.RUST, 6, 0));
-            cap.addView(badge, new LinearLayout.LayoutParams(ui.dp(8), ui.dp(8)));
-        }
         LinearLayout labels = ui.column();
         labels.addView(cap);
         ui.note(labels, detail);
@@ -87,7 +79,7 @@ final class SettingsPage {
         new AlertDialog.Builder(app).setTitle("每周起始日")
                 .setSingleChoiceItems(new String[]{"星期一", "星期日"}, index, (dialog, choice) -> {
                     Backup.Data current = app.store.data();
-                    if (app.save(new Backup.Data(current.days(), current.sessions(), choice == 0))) {
+                    if (app.save(current.withWeekStart(choice == 0))) {
                         dialog.dismiss();
                         show();
                     }
@@ -159,34 +151,30 @@ final class SettingsPage {
         ui.gap(card, 10);
     }
 
-    private void backup() {
-        app.screen("backup", "备份与恢复", null, this::show, body -> {
-            action(body, "导出备份", "使用系统文件界面保存至设备或云盘", false, this::exportFile);
-            action(body, "从文件恢复", "选择备份文件，预览后确认恢复", false, this::importFile);
-            action(body, "本机快照", "找回恢复操作之前的数据", false, this::snapshots);
-            ui.heading(body, "云盘");
-            for (BackupDrive drive : BackupDrive.values()) {
-                action(body, drive.label, drive.launchIntent(app) == null ? "需安装云盘应用" : "上传新备份或从云盘恢复",
-                        false, () -> drive(drive));
-            }
-            ui.note(body, "备份包含体重、手选部位、训练与正式组、每周起始日。视觉服务配置保存在此设备的安全存储中。");
-        });
+    private void backupControls(LinearLayout body) {
+        action(body, "导出备份", "使用系统文件界面保存至设备或云盘", this::exportFile);
+        action(body, "从文件恢复", "选择备份文件，预览后确认恢复", this::importFile);
+        action(body, "本机快照", "找回恢复操作之前的数据", this::snapshots);
+        for (BackupDrive drive : BackupDrive.values()) {
+            action(body, drive.label, drive.launchIntent(app) == null ? "需安装云盘应用" : "上传新备份或从云盘恢复",
+                    () -> drive(drive));
+        }
     }
 
     private void drive(BackupDrive drive) {
-        app.screen("drive/" + drive.name(), drive.label, null, this::backup, body -> {
+        app.screen("drive/" + drive.name(), drive.label, null, this::show, body -> {
             if (drive.launchIntent(app) == null) {
                 ui.note(body, "请先安装并登录 " + drive.label + "，然后返回。也可从系统文件导入已下载的备份。");
                 return;
             }
-            action(body, "上传新备份", "在云盘中选择账号和上传位置", false, () -> shareBackup(drive));
-            action(body, "恢复备份", "在系统文件选择器中选择此云盘", false, () -> {
+            action(body, "上传新备份", "在云盘中选择账号和上传位置", () -> shareBackup(drive));
+            action(body, "恢复备份", "在系统文件选择器中选择此云盘", () -> {
                 new AlertDialog.Builder(app).setTitle("从 " + drive.label + " 选择备份")
                         .setMessage("在文件选择器的侧栏打开 " + drive.label + "。读取并校验后会显示恢复预览。")
                         .setNegativeButton("取消", null)
                         .setPositiveButton("选择文件", (dialog, which) -> openPicker(backupPicker(), drive.request)).show();
             });
-            action(body, "打开云盘", "查看上传结果或管理已有备份", false, () -> {
+            action(body, "打开云盘", "查看上传结果或管理已有备份", () -> {
                 try {
                     app.startActivity(drive.launchIntent(app));
                 } catch (RuntimeException error) {
@@ -220,8 +208,6 @@ final class SettingsPage {
 
     void resume(String page) {
         if (page == null) return;
-        if (page.equals("version")) version();
-        if (page.equals("backup")) backup();
         if (page.equals("snapshots")) snapshots();
         if (page.startsWith("drive/")) drive(BackupDrive.valueOf(page.substring(6)));
     }
@@ -250,7 +236,7 @@ final class SettingsPage {
 
     void activityResult(int code, int result, Intent data) {
         if (code == INSTALL_PERMISSION) {
-            if ("version".equals(app.page)) version();
+            if ("settings".equals(app.page)) show();
             return;
         }
         BackupDrive drive = BackupDrive.fromRequest(code);
@@ -289,7 +275,7 @@ final class SettingsPage {
     }
 
     private void snapshots() {
-        app.screen("snapshots", "本机快照", null, this::backup, body -> {
+        app.screen("snapshots", "本机快照", null, this::show, body -> {
             var files = app.store.snapshots();
             if (files.isEmpty()) ui.note(body, "确认一次恢复后，恢复前的数据会出现在这里。");
             for (File file : files) {
@@ -297,7 +283,7 @@ final class SettingsPage {
                 String stamp = name.length() > 23 ? name.substring(0, 23) : name;
                 String label = stamp.length() == 23 ? stamp.substring(0, 10) + " "
                         + stamp.substring(11, 19).replace('-', ':') : stamp;
-                action(body, label, "预览并恢复快照", false, () -> readBackup("本机快照", () -> LocalStore.readSnapshot(file)));
+                action(body, label, "预览并恢复快照", () -> readBackup("本机快照", () -> LocalStore.readSnapshot(file)));
             }
         });
     }
@@ -318,11 +304,13 @@ final class SettingsPage {
         long parts = incoming.days().values().stream().filter(day -> !day.parts().isEmpty()).count();
         long sets = incoming.sessions().stream().mapToLong(Training.Session::setCount).sum();
         int training = incoming.sessions().size();
-        String message = String.format(Locale.ROOT, "体重 %d 天\n手选部位 %d 天\n训练 %d 次，共 %d 组\n每周起始日 · 星期%s",
-                weights, parts, training, sets, incoming.mondayFirst() ? "一" : "日");
+        String message = String.format(Locale.ROOT,
+                "体重 %d 天\n手选部位 %d 天\n训练 %d 次，共 %d 组\n收藏食物 %d 项，动作 %d 项\n每周起始日 · 星期%s",
+                weights, parts, training, sets, incoming.favoriteFoods().size(), incoming.favoriteExercises().size(),
+                incoming.mondayFirst() ? "一" : "日");
         new AlertDialog.Builder(app).setTitle("恢复预览")
                 .setMessage("来源 · " + source + "\n\n" + message
-                        + "\n\n确认后会先保存本机快照，再用备份替换本机记录和每周起始日。")
+                        + "\n\n确认后会先保存本机快照，再用备份替换本机记录、收藏和每周起始日。")
                 .setNegativeButton("取消", null).setPositiveButton("确认恢复", (dialog, which) -> restore(incoming)).show();
     }
 
@@ -334,39 +322,40 @@ final class SettingsPage {
         }, value -> {
             wait.dismiss();
             app.toast("恢复完成");
-            backup();
+            show();
         }, error -> {
             wait.dismiss();
             app.alert("恢复失败", "无法安全完成替换。现有记录已保留，可在本机快照中查看已保存的快照。");
         });
     }
 
-    void version() {
-        app.screen("version", "应用版本", null, this::show, body -> {
-            LinearLayout card = ui.card();
-            card.addView(ui.text("v" + installedVersion, 23, Ui.INK, true));
-            ui.note(card, updateStatus);
-            ui.addCard(body, card);
-            body.addView(ui.button(checking ? "正在检查…" : "检查更新", false, this::checkUpdates));
-            ui.gap(body, 10);
-            if (available != null && !available.manifest().equals(downloaded)) {
-                Updates.Release release = available;
-                LinearLayout update = ui.card();
-                ui.heading(update, "v" + release.manifest().version() + " 可用");
-                update.addView(ui.button("下载更新", true, () -> download(release)));
-                ui.addCard(body, update);
-            }
-            if (downloaded != null) {
-                LinearLayout cache = ui.card();
-                ui.heading(cache, "已缓存 v" + downloaded.version());
-                cache.addView(ui.button("安装已缓存版本", true, this::installCached));
-                ui.gap(cache, 8);
-                cache.addView(ui.button("清除更新缓存", false, this::clearUpdateCache));
-                ui.addCard(body, cache);
-            }
-            progressLabel = ui.text(updateBusy ? "正在处理更新…" : "", 14, Ui.MUTED, false);
-            body.addView(progressLabel);
-        });
+    private void updateControls(LinearLayout body) {
+        LinearLayout card = ui.card();
+        LinearLayout row = ui.row();
+        row.addView(ui.text("v" + installedVersion, 21, Ui.INK, true), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView check = ui.button(checking ? "正在检查…" : "检查更新", false, this::checkUpdates);
+        check.setEnabled(!checking && !loadingCache && !updateBusy);
+        row.addView(check);
+        card.addView(row);
+        ui.note(card, updateStatus);
+        if (available != null && !available.manifest().equals(downloaded)) {
+            Updates.Release release = available;
+            ui.gap(card, 6);
+            card.addView(ui.button("下载更新 " + release.manifest().version(), true, () -> download(release)));
+        }
+        if (downloaded != null) {
+            ui.gap(card, 6);
+            ui.note(card, "已缓存 v" + downloaded.version());
+            card.addView(ui.button("安装已缓存版本", true, this::installCached));
+            ui.gap(card, 6);
+            card.addView(ui.button("清除更新缓存", false, this::clearUpdateCache));
+        }
+        if (updateBusy) {
+            TextView status = ui.text("正在处理更新…", 14, Ui.MUTED, false);
+            status.setId(R.id.update_progress);
+            card.addView(status);
+        }
+        ui.addCard(body, card);
     }
 
     void startUpdates() {
@@ -387,7 +376,7 @@ final class SettingsPage {
         if (checking || loadingCache || updateBusy) return;
         checking = true;
         updateStatus = "正在检查更新…";
-        if ("version".equals(app.page)) version();
+        if ("settings".equals(app.page)) show();
         app.async(updates::check, result -> {
             checking = false;
             available = result;
@@ -402,18 +391,20 @@ final class SettingsPage {
 
     private void refreshUpdateViews() {
         app.refreshNav();
-        if ("version".equals(app.page)) version();
-        else if ("settings".equals(app.page)) show();
+        app.afterTabGesture(() -> {
+            if ("settings".equals(app.page)) show();
+        });
     }
 
     private void download(Updates.Release release) {
         if (updateBusy || checking || loadingCache) return;
         updateBusy = true;
-        version();
+        show();
         app.async(() -> {
             updates.download(release, percent -> app.runOnUiThread(() -> {
-                if (!app.isDestroyed() && "version".equals(app.page)) {
-                    progressLabel.setText(percent < 100 ? app.getString(R.string.update_download_progress, percent) : "正在校验安装包…");
+                if (!app.isDestroyed() && "settings".equals(app.page)) {
+                    TextView progress = app.activeView(R.id.update_progress);
+                    if (progress != null) progress.setText(percent < 100 ? app.getString(R.string.update_download_progress, percent) : "正在校验安装包…");
                 }
             }));
             return release.manifest();
@@ -421,8 +412,8 @@ final class SettingsPage {
             updateBusy = false;
             downloaded = manifest;
             refreshUpdateViews();
-            if (!"version".equals(app.page)) {
-                app.toast("更新已缓存，可在应用版本中安装");
+            if (!"settings".equals(app.page)) {
+                app.toast("更新已缓存，可在设置中安装");
                 return;
             }
             new AlertDialog.Builder(app).setTitle("v" + manifest.version() + " 已缓存")
@@ -430,7 +421,7 @@ final class SettingsPage {
                     .setNegativeButton("稍后", null).setPositiveButton("继续安装", (dialog, which) -> installCached()).show();
         }, error -> {
             updateBusy = false;
-            if ("version".equals(app.page)) version();
+            if ("settings".equals(app.page)) show();
             String message = error instanceof IOException && error.getMessage() != null
                     && error.getMessage().matches("[\\p{IsHan} APKGitHub]+") ? error.getMessage()
                     : "无法下载或通过版本、应用标识、签名及文件完整性验证。";
@@ -441,13 +432,13 @@ final class SettingsPage {
     private void installCached() {
         if (updateBusy || loadingCache || downloaded == null) return;
         updateBusy = true;
-        version();
+        show();
         app.async(updates::readCache, manifest -> {
             downloaded = manifest;
             updateBusy = false;
             refreshUpdateViews();
             if (manifest == null) app.alert("无法安装缓存版本", "缓存已丢失或校验失败，请重新下载。");
-            else if ("version".equals(app.page)) requestInstall(updates.cached(manifest));
+            else if ("settings".equals(app.page)) requestInstall(updates.cached(manifest));
         }, error -> {
             updateBusy = false;
             refreshUpdateViews();
@@ -458,7 +449,7 @@ final class SettingsPage {
     private void clearUpdateCache() {
         if (updateBusy || loadingCache) return;
         updateBusy = true;
-        version();
+        show();
         app.async(() -> {
             updates.clearCache();
             return null;

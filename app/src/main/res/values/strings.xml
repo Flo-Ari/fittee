@@ -2,4 +2,6 @@
 <resources>
     <string name="food_estimate">约 %1$s kcal</string>
     <string name="update_download_progress">正在下载… %1$d%%</string>
+    <item name="own_horizontal_gesture" type="id" />
+    <item name="update_progress" type="id" />
 </resources>

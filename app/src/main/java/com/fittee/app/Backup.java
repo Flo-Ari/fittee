@@ -12,6 +12,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -19,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 
 final class Backup {
@@ -33,10 +35,17 @@ final class Backup {
         }
     }
 
-    record Data(Map<LocalDate, Day> days, List<Training.Session> sessions, boolean mondayFirst) {
+    record Data(Map<LocalDate, Day> days, List<Training.Session> sessions, boolean mondayFirst,
+                Set<String> favoriteFoods, Set<Training.Exercise> favoriteExercises) {
         Data {
             days = Map.copyOf(days);
             sessions = List.copyOf(sessions);
+            favoriteFoods = Set.copyOf(favoriteFoods);
+            favoriteExercises = Set.copyOf(favoriteExercises);
+        }
+
+        Data(Map<LocalDate, Day> days, List<Training.Session> sessions, boolean mondayFirst) {
+            this(days, sessions, mondayFirst, Set.of(), Set.of());
         }
 
         static Data empty() {
@@ -47,19 +56,43 @@ final class Backup {
             Map<LocalDate, Day> updated = new TreeMap<>(days);
             if (day.weight() == null && day.parts().isEmpty()) updated.remove(date);
             else updated.put(date, day);
-            return new Data(updated, sessions, mondayFirst);
+            return new Data(updated, sessions, mondayFirst, favoriteFoods, favoriteExercises);
         }
 
         Data withSession(Training.Session session) {
             List<Training.Session> updated = new ArrayList<>(sessions);
+            for (int i = 0; i < updated.size(); i++) {
+                if (updated.get(i).id().equals(session.id())) {
+                    updated.set(i, session);
+                    return new Data(days, updated, mondayFirst, favoriteFoods, favoriteExercises);
+                }
+            }
             updated.add(session);
-            return new Data(days, updated, mondayFirst);
+            return new Data(days, updated, mondayFirst, favoriteFoods, favoriteExercises);
         }
 
         Data withoutSession(String id) {
             List<Training.Session> updated = new ArrayList<>(sessions);
             updated.removeIf(session -> session.id().equals(id));
-            return new Data(days, updated, mondayFirst);
+            return new Data(days, updated, mondayFirst, favoriteFoods, favoriteExercises);
+        }
+
+        Data withWeekStart(boolean monday) {
+            return new Data(days, sessions, monday, favoriteFoods, favoriteExercises);
+        }
+
+        Data toggleFood(String name) {
+            return new Data(days, sessions, mondayFirst, toggled(favoriteFoods, name), favoriteExercises);
+        }
+
+        Data toggleExercise(Training.Exercise exercise) {
+            return new Data(days, sessions, mondayFirst, favoriteFoods, toggled(favoriteExercises, exercise));
+        }
+
+        private static <T> Set<T> toggled(Set<T> original, T item) {
+            Set<T> result = new HashSet<>(original);
+            if (!result.remove(item)) result.add(item);
+            return result;
         }
     }
 
@@ -81,15 +114,30 @@ final class Backup {
             for (var log : session.exercises()) {
                 JSONArray sets = new JSONArray();
                 for (var set : log.sets()) {
-                    sets.put(new JSONObject().put("kg", set.kg()).put("reps", set.reps()));
+                    JSONObject row = new JSONObject();
+                    if (set instanceof Training.WorkSet work) row.put("kg", work.kg()).put("reps", work.reps());
+                    else if (set instanceof Training.TimedSet timed) row.put("seconds", timed.seconds());
+                    else if (set instanceof Training.InclineSet incline) {
+                        row.put("grade", incline.grade()).put("speed", incline.speed())
+                                .put("seconds", incline.duration().seconds());
+                    }
+                    sets.put(row);
                 }
                 exercises.put(new JSONObject().put("exercise", log.exercise().name()).put("sets", sets));
             }
-            sessions.put(new JSONObject().put("id", session.id()).put("date", session.date().toString())
-                    .put("savedAt", session.savedAt()).put("exercises", exercises));
+            JSONObject row = new JSONObject().put("id", session.id()).put("date", session.date().toString())
+                    .put("savedAt", session.savedAt()).put("exercises", exercises);
+            if (session.start() != null) row.put("start", session.start().toString()).put("end", session.end().toString());
+            sessions.put(row);
         }
-        return new JSONObject().put("format", "fittee-backup").put("version", 1)
+        JSONArray exercises = new JSONArray();
+        for (Training.Exercise exercise : Training.Exercise.values()) {
+            if (data.favoriteExercises().contains(exercise)) exercises.put(exercise.name());
+        }
+        return new JSONObject().put("format", "fittee-backup").put("version", 2)
                 .put("days", days).put("sessions", sessions)
+                .put("favorites", new JSONObject().put("foods", new JSONArray(new TreeSet<>(data.favoriteFoods())))
+                        .put("exercises", exercises))
                 .put("preferences", new JSONObject().put("mondayFirst", data.mondayFirst()))
                 .toString().getBytes(StandardCharsets.UTF_8);
     }
@@ -99,7 +147,8 @@ final class Backup {
         try {
             JSONObject json = object(utf8(bytes));
             if (!"fittee-backup".equals(json.get("format"))) throw new JSONException("这不是 Fittee 备份");
-            if (integer(json, "version") != 1) throw new JSONException("此版本无法恢复该备份格式");
+            long version = integer(json, "version");
+            if (version != 1 && version != 2) throw new JSONException("此版本无法恢复该备份格式");
             Map<LocalDate, Day> days = new TreeMap<>();
             JSONArray dayRows = json.getJSONArray("days");
             for (int i = 0; i < dayRows.length(); i++) {
@@ -133,22 +182,54 @@ final class Backup {
                     require(seen.add(exercise));
                     JSONArray sets = log.getJSONArray("sets");
                     require(sets.length() > 0);
-                    List<Training.WorkSet> recorded = new ArrayList<>();
+                    List<Training.SetRecord> recorded = new ArrayList<>();
                     for (int k = 0; k < sets.length(); k++) {
                         JSONObject set = sets.getJSONObject(k);
-                        recorded.add(new Training.WorkSet(decimal(set.get("kg")),
-                                Math.toIntExact(integer(set, "reps"))));
+                        if (version == 1) require(exercise.kind == Training.Kind.WEIGHT
+                                || exercise.kind == Training.Kind.BODYWEIGHT);
+                        recorded.add(switch (exercise.kind) {
+                            case WEIGHT, BODYWEIGHT -> new Training.WorkSet(decimal(set.get("kg")),
+                                    Math.toIntExact(integer(set, "reps")));
+                            case HOLD, ELLIPTICAL -> duration(set);
+                            case INCLINE -> new Training.InclineSet(decimal(set.get("grade")),
+                                    decimal(set.get("speed")), duration(set));
+                        });
                     }
                     exercises.add(new Training.ExerciseLog(exercise, recorded));
                 }
-                sessions.add(new Training.Session(id, date(row), savedAt, exercises));
+                LocalTime start = null;
+                LocalTime end = null;
+                if (version == 2 && (row.has("start") || row.has("end"))) {
+                    start = LocalTime.parse(string(row.get("start")));
+                    end = LocalTime.parse(string(row.get("end")));
+                }
+                sessions.add(new Training.Session(id, date(row), savedAt, start, end, exercises));
             }
             Object preference = json.getJSONObject("preferences").get("mondayFirst");
             require(preference instanceof Boolean);
-            return new Data(days, sessions, (Boolean) preference);
+            Set<String> favoriteFoods = new HashSet<>();
+            Set<Training.Exercise> favoriteExercises = EnumSet.noneOf(Training.Exercise.class);
+            if (version == 2) {
+                JSONObject favorites = json.getJSONObject("favorites");
+                JSONArray foods = favorites.getJSONArray("foods");
+                for (int i = 0; i < foods.length(); i++) {
+                    String name = string(foods.get(i));
+                    require(!name.isBlank() && name.length() <= 200 && favoriteFoods.add(name));
+                }
+                JSONArray exercises = favorites.getJSONArray("exercises");
+                for (int i = 0; i < exercises.length(); i++) {
+                    Training.Exercise exercise = Training.Exercise.valueOf(string(exercises.get(i)));
+                    require(!exercise.legacy && favoriteExercises.add(exercise));
+                }
+            }
+            return new Data(days, sessions, (Boolean) preference, favoriteFoods, favoriteExercises);
         } catch (CharacterCodingException | RuntimeException e) {
             throw new JSONException("备份内容格式无效");
         }
+    }
+
+    private static Training.TimedSet duration(JSONObject row) throws JSONException {
+        return new Training.TimedSet(Math.toIntExact(integer(row, "seconds")));
     }
 
     static JSONObject object(String text) throws JSONException {
