@@ -10,6 +10,22 @@ permissions:
   contents: read
 
 jobs:
+  feedback-worker:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloud/feedback
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: cloud/feedback/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run check
+
   verify:
     runs-on: ubuntu-latest
     steps:
