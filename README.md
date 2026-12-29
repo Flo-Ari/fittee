@@ -63,14 +63,8 @@ python3 tools/prepare_android_update.py app/build/outputs/apk/release/app-releas
 
 ## 反馈服务
 
-默认构建可编辑和保存草稿，发送时会显示服务暂未开通。启用前需要获准部署 HTTPS 入口，并由服务环境注入只限 `Flo-Ari/fittee` 的 GitHub 写权限凭据。可使用限于该仓库的 GitHub App 安装令牌，或仅获该仓库「Issues 读写」权限的细粒度令牌。令牌以 `FITTEE_FEEDBACK_GITHUB_TOKEN` 注入服务器进程，轮换时重启进程。 [GitHub 评论接口](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment)
+Fittee 与小书账本、Prombee 共用一个 HTTPS Cloudflare Worker 和仅获三个仓库 Issues 读写权限的 GitHub App。共享服务将 `fittee` 固定映射到 `Flo-Ari/fittee` 的 [反馈串 #5](https://github.com/Flo-Ari/fittee/issues/5)。授权在用户浏览器中完成。GitHub App 写权限凭据由共享 Worker 管理。
 
-用 Python 3 启动中转，数据库位于服务账号独享的持久目录。
+正式构建使用 `FITTEE_FEEDBACK_ORIGIN=https://<共享服务域名>`，只填 HTTPS origin。未配置时，应用仍可编辑和保存本机草稿，点击发送会显示服务暂未开通。授权通过 `POST /v1/apps/fittee/auth/start` 开始，用户返回后可检查授权并主动点击发送。App 只在 Android Keystore 保护的本机存储中保存有时限的反馈会话。
 
-```sh
-python3 tools/feedback_relay.py --database /var/lib/fittee-feedback/submissions.sqlite3
-```
-
-中转仅监听 `127.0.0.1:8765`。由获准的 HTTPS 网关将 `POST /feedback` 转发到该服务，保留 `Idempotency-Key` 和响应头 `X-Fittee-Feedback`，通过访问策略和限流限制谁可触发公开评论。单条请求上限为 64 KiB，网关应保留服务处理时间并避免缓存、自动重试或记录请求正文。用 `FITTEE_FEEDBACK_URL=https://<已部署域名>/feedback` 构建 APK。APK 中只有中转地址。仓库与 Issue 号固定在中转内。
-
-中转以持久的请求编号确认重复提交。GitHub 明确拒绝时，用户可重试。遇到超时、服务崩溃等结果不明的情况，重试会查询原请求，避免重新发表评论。运维可按 `submissions` 表的 `id`、`started_at` 和正文摘要对照反馈串。在确定对应评论已发布后将该行标记为 `sent = 1`；确认原请求未发出且已结束时才移除该行，让用户用原编号重试。
+反馈经 `POST /v1/apps/fittee/feedback` 发送 UTF-8 原文。App 持久保存提交编号和草稿，收到对应的成功回执后才清除草稿。结果不明时可用原提交编号重试，跨账号重试须重新授权首次发送的账号。部署后只用 `GET /healthz` 检查公开入口，反馈功能以受控测试验证。
