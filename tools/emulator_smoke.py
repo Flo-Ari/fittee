@@ -301,11 +301,11 @@ def main():
     print("Persistence: records and both favorite lists survived a force-stop and cold start", flush=True)
 
     device.tap("设置", contains=True)
-    for label in ("检查更新", "导出备份", "从文件恢复", "本机快照", "Google Drive", "OneDrive"):
+    for label in ("检查更新", "导出", "导入", "本机快照", "Google Drive", "OneDrive"):
         if not device.find(label, contains=True):
             device.call("shell", "input", "swipe", "340", "1200", "341", "480", "450")
         device.see(label, contains=True)
-    drive_buttons = [device.find(label) for label in ("上传新备份", "恢复备份", "打开云盘")]
+    drive_buttons = [device.find(label) for label in ("上传", "下载", "打开云盘")]
     assert all(len(buttons) == 2 for buttons in drive_buttons)
     for row in range(2):
         bounds = [device.bounds(buttons[row]) for buttons in drive_buttons]
