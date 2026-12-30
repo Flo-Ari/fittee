@@ -38,7 +38,10 @@ public final class DeviceChecks extends Instrumentation {
     @Override public void onStart() {
         Bundle report = new Bundle();
         try {
-            if (options.containsKey("ux")) {
+            if (options.containsKey("feedback")) {
+                FeedbackChecks.run(this);
+                report.putString("stream", "\nFeedback editor, drafts, retries and duplicate protection passed.\n");
+            } else if (options.containsKey("ux")) {
                 testNavigationAndDraftMigration();
                 report.putString("stream", "\nDrag tracking, snap/fling, cancel, bounds, nested gestures and legacy draft passed.\n");
             } else if (options.containsKey("updateFixture")) {

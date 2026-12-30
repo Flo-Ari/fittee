@@ -56,7 +56,12 @@ final class SettingsPage {
             appearanceControls(body);
             weekStart(body);
             action(body, "视觉服务", true, this::visionSettings);
+            action(body, "反馈", true, this::feedback);
         });
+    }
+
+    private void feedback() {
+        new FeedbackPage(app, ui, Feedback.forApp(app)).show(this::show);
     }
 
     private void action(LinearLayout parent, String label, boolean navigates, Runnable run) {
@@ -231,6 +236,7 @@ final class SettingsPage {
     void resume(String page) {
         if ("snapshots".equals(page)) snapshots();
         if ("vision".equals(page)) visionSettings();
+        if ("feedback".equals(page)) feedback();
     }
 
     private void exportFile() {

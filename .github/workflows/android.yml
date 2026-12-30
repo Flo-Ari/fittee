@@ -10,6 +10,22 @@ permissions:
   contents: read
 
 jobs:
+  feedback-worker:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloud/feedback
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: cloud/feedback/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run check
+
   verify:
     runs-on: ubuntu-latest
     steps:
@@ -28,8 +44,12 @@ jobs:
           fi
       - name: Build, lint and run tests
         run: |
-          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:lintDebug :app:testDebugUnitTest
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :app:testDebugUnitTest
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_*.py'
+      - name: Verify the release build with its feedback origin
+        env:
+          FITTEE_FEEDBACK_ORIGIN: ${{ vars.FITTEE_FEEDBACK_ORIGIN }}
+        run: ./gradlew :app:assembleRelease
       - name: Upload verification reports
         if: always()
         uses: actions/upload-artifact@v4
