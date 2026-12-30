@@ -56,6 +56,7 @@ final class FeedbackGateway {
             request.setReadTimeout(25_000);
             request.setRequestMethod("POST");
             request.setRequestProperty("Accept", "application/json");
+            request.setRequestProperty("User-Agent", "Fittee-feedback");
             request.setDoOutput(true);
             request.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             request.setRequestProperty("Idempotency-Key", id);
