@@ -221,7 +221,7 @@ final class CalendarPage {
     private void renderParts(LinearLayout controls, LocalDate date, LocalDate today, LinearLayout activeCell,
                              Backup.Day day, Set<Training.Part> parts) {
         controls.removeAllViews();
-        TextView status = ui.text(day.manualParts() ? "训练部位 · 手动" : "训练部位 · 自动", 14, partColor, true);
+        TextView status = ui.text(day.manualParts() ? "训练部位 · 手动" : "训练部位", 14, partColor, true);
         controls.addView(status);
         LinearLayout row = null;
         int index = 0;
@@ -246,15 +246,8 @@ final class CalendarPage {
             });
             row.addView(check, new LinearLayout.LayoutParams(0, -2, 1));
         }
-        LinearLayout actions = ui.row();
-        if (!day.manualParts() || !parts.isEmpty()) actions.addView(ui.chip("清空部位", false,
-                () -> saveParts(controls, date, today, activeCell, Set.of(), true)));
-        if (day.manualParts()) {
-            if (actions.getChildCount() > 0) ui.gap(actions, 6);
-            actions.addView(ui.chip("恢复自动", false,
-                    () -> saveParts(controls, date, today, activeCell, Set.of(), false)));
-        }
-        controls.addView(actions);
+        if (day.manualParts()) controls.addView(ui.chip("恢复自动", false,
+                () -> saveParts(controls, date, today, activeCell, Set.of(), false)));
     }
 
     private boolean saveParts(LinearLayout controls, LocalDate date, LocalDate today, LinearLayout activeCell,

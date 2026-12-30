@@ -44,6 +44,9 @@ public final class DeviceChecks extends Instrumentation {
             } else if (options.containsKey("ux")) {
                 testNavigationAndDraftMigration();
                 report.putString("stream", "\nDrag tracking, snap/fling, cancel, bounds, nested gestures and legacy draft passed.\n");
+            } else if (options.containsKey("weightLabels")) {
+                testWeightLabels();
+                report.putString("stream", "\nWeight chart labels passed for single, paired, distinct and tied points.\n");
             } else if (options.containsKey("updateFixture")) {
                 openUpdateFixture();
                 report.putString("stream", "\nClosed the verified update UI fixture.\n");
@@ -60,6 +63,58 @@ public final class DeviceChecks extends Instrumentation {
             report.putString("stream", "\nFittee device check failed: " + error + "\n");
             finish(Activity.RESULT_CANCELED, report);
         }
+    }
+
+    private void testWeightLabels() {
+        var activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            runOnMainSync(() -> {
+                Ui ui = new Ui(activity);
+                var weight = new WeightAnalysis(activity, ui, ui.accent);
+                assertWeightLabels(weight, ui, "最高 68.4，最低 68.4，最新 68.4", false, true, 68.4);
+                assertWeightLabels(weight, ui, "最高 72.24，最低 66.5，最新 72.24", true, false, 66.5, 72.24);
+                assertWeightLabels(weight, ui, "最高 72.24，最低 66.5，最新 69.1", true, true, 72.24, 66.5, 69.1);
+                assertWeightLabels(weight, ui, "最高 72.24，最低 66.5，最新 66.5", true, false, 72.24, 66.5, 72.24, 66.5);
+            });
+        } finally {
+            runOnMainSync(activity::finish);
+        }
+    }
+
+    private void assertWeightLabels(WeightAnalysis weight, Ui ui, String summary,
+                                    boolean extremes, boolean latest, double... values) {
+        Backup.Data data = Backup.Data.empty();
+        for (int i = 0; i < values.length; i++) {
+            LocalDate date = LocalDate.of(2026, 1, 1).plusDays(i == 0 ? 0 : i + 30);
+            data = data.withDay(date, new Backup.Day(values[i], Set.of()));
+        }
+        LinearLayout card = ui.card();
+        weight.render(card, data);
+        View chart = card.getChildAt(2);
+        assertTrue(chart.getContentDescription().toString().endsWith(summary), "missing weight summary");
+        int width = ui.dp(260);
+        int height = ui.dp(164);
+        chart.layout(0, 0, width, height);
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        try {
+            chart.draw(new android.graphics.Canvas(bitmap));
+            assertTrue(hasInk(bitmap, ui, 0, 24) == extremes, "unexpected highest label in upper row");
+            assertTrue(hasInk(bitmap, ui, 115, 140) == extremes, "unexpected lowest label in lower row");
+            assertTrue(hasInk(bitmap, ui, 29, 111) == latest, "unexpected latest label inside plot");
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    private boolean hasInk(Bitmap bitmap, Ui ui, int top, int bottom) {
+        for (int y = ui.dp(top); y < ui.dp(bottom); y++) {
+            for (int x = ui.dp(43); x < bitmap.getWidth(); x++) {
+                int pixel = bitmap.getPixel(x, y);
+                if ((pixel & 0xffffff) == (ui.ink & 0xffffff) && (pixel >>> 24) >= 128) return true;
+            }
+        }
+        return false;
     }
 
     private void testNavigationAndDraftMigration() throws Exception {

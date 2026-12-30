@@ -159,7 +159,7 @@ def main():
 
     device.tap("健身")
     today = device.call("shell", "date", "+%F")
-    icon = device.find("训练日期与时间")[0]
+    icon = device.find("训练计时")[0]
     analysis = device.find("分析")[0]
     assert device.bounds(icon)[0] > device.bounds(analysis)[0]
     assert device.bounds(icon)[1] == device.bounds(analysis)[1]
@@ -182,13 +182,13 @@ def main():
     assert len(first) == 1 and first[0]["date"] == today
     assert first[0]["exercises"][0]["sets"] == [{"kg": 55, "reps": 6}] * 2
     assert "start" in first[0] and "end" in first[0]
-    device.tap("训练日期与时间")
+    device.tap("训练计时")
     device.see("训练日期 " + today)
     device.clock("开始时间", "23", "40")
     device.clock("结束时间", "00", "15")
     device.see("结束时间 次日 00:15")
     device.screenshot("overnight-session")
-    device.tap("保存时间")
+    device.tap("保存计时")
     device.tap("背", index=0)
     device.tap("正手宽距高位下拉")
     device.overwrite("37", 1)
@@ -204,21 +204,18 @@ def main():
     device.tap("肩")
     device.see("训练部位 · 手动", contains=True)
     device.see(today + "，今天，训练部位 胸、肩、背")
-    device.tap("清空部位", search_scroll=True)
+    assert not device.find("清空部位")
     assert next(day for day in device.state()["days"] if day["date"] == today)["manualParts"]
-    device.screenshot("calendar-empty-override")
-    device.scroll_top()
-    device.see(today + "，今天")
     device.tap("恢复自动", search_scroll=True)
     assert not any(day["date"] == today for day in device.state()["days"])
     device.scroll_top()
     device.see(today + "，今天，训练部位 胸、背")
-    print("Session timing: two exercises, cross-midnight, calendar auto/manual/empty/reset", flush=True)
+    print("Session timing: two exercises, cross-midnight, calendar auto/manual/reset", flush=True)
 
     device.tap("健身")
     device.tap("收藏")
     device.see("哑铃平板卧推")
-    device.tap("训练日期与时间")
+    device.tap("训练计时")
     device.tap("新一次训练")
     device.tap("取消")
     device.tap("哑铃平板卧推")

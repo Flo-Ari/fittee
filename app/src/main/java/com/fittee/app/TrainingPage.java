@@ -11,6 +11,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -124,7 +125,7 @@ final class TrainingPage {
             ui.gap(tabs, 6);
             tabs.addView(ui.chip("分析", analysis, () -> selectMode(true)), new LinearLayout.LayoutParams(0, -2, 1));
             ui.gap(tabs, 6);
-            tabs.addView(timeIcon(() -> editTime(currentSession(), null)));
+            tabs.addView(timingButton(() -> editTime(currentSession(), null)));
             body.addView(tabs);
             ui.gap(body, 10);
             if (analysis) analysis(body);
@@ -141,12 +142,19 @@ final class TrainingPage {
         library();
     }
 
-    private View timeIcon(Runnable open) {
+    private View timingButton(Runnable open) {
         LinearLayout hit = ui.row();
-        hit.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)));
+        hit.setLayoutParams(new LinearLayout.LayoutParams(-2, ui.dp(44)));
         hit.setGravity(Gravity.CENTER);
-        hit.addView(new Ui.Glyph(app, "calendar", ui.ink), new LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)));
-        hit.setContentDescription("训练日期与时间");
+        ui.pad(hit, 9, 0);
+        ImageView clock = new ImageView(app);
+        clock.setImageResource(R.drawable.fitness_clock);
+        clock.setColorFilter(ui.ink);
+        clock.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        hit.addView(clock, new LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)));
+        ui.gap(hit, 4);
+        hit.addView(ui.text(app.getString(R.string.training_timing_action), 14, ui.ink, true));
+        hit.setContentDescription(app.getString(R.string.training_timing));
         ui.click(hit, ui.sage, 12, 0, open);
         return hit;
     }
@@ -210,8 +218,8 @@ final class TrainingPage {
             ui.gap(form, 6);
             ui.note(form, session.exercises().size() + " 个动作 · " + session.setCount() + " 个正式组");
         }
-        var builder = new AlertDialog.Builder(app).setTitle("训练日期与时间").setView(form)
-                .setNegativeButton("取消", null).setPositiveButton("保存时间", null);
+        var builder = new AlertDialog.Builder(app).setTitle(R.string.training_timing).setView(form)
+                .setNegativeButton("取消", null).setPositiveButton(R.string.training_timing_save, null);
         if (session != null && historyBack == null) {
             builder.setNeutralButton("新一次训练", (dialog, which) -> {
                 resetSession();
@@ -290,7 +298,7 @@ final class TrainingPage {
                 if (j > i) ui.gap(row, 8);
                 LinearLayout card = ui.card();
                 ui.pad(card, 11, 10);
-                ExerciseArt art = new ExerciseArt(app, exercise, ui.dark);
+                ExerciseArt art = new ExerciseArt(app, exercise, ui);
                 art.setBackground(ui.shape(ui.sage, 11, 0));
                 card.addView(art, new LinearLayout.LayoutParams(-1, ui.dp(79)));
                 ui.gap(card, 4);
@@ -616,7 +624,7 @@ final class TrainingPage {
             return;
         }
         app.screen("session", "训练记录", sessionTime(session) + " · " + session.setCount() + " 个正式组",
-                back, timeIcon(() -> editTime(session, back)), body -> {
+                back, timingButton(() -> editTime(session, back)), body -> {
             for (Training.ExerciseLog log : session.exercises()) {
                 LinearLayout card = ui.card();
                 ui.heading(card, log.exercise().label + " · " + log.sets().size() + " 组");

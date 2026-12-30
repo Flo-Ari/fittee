@@ -9,6 +9,26 @@ import java.util.Map;
 final class WeightHistory {
     record Entry(LocalDate date, double kg) {}
 
+    record Highlights(int highest, int lowest, int latest) {
+        List<Integer> points() {
+            if (highest == lowest) return List.of(latest);
+            if (latest == highest || latest == lowest) return List.of(highest, lowest);
+            return List.of(highest, lowest, latest);
+        }
+    }
+
+    static Highlights highlights(List<Entry> entries) {
+        int highest = 0;
+        int lowest = 0;
+        for (int i = 1; i < entries.size(); i++) {
+            double kg = entries.get(i).kg();
+            // Use the most recent occurrence of each extreme, including a tied latest record.
+            if (kg >= entries.get(highest).kg()) highest = i;
+            if (kg <= entries.get(lowest).kg()) lowest = i;
+        }
+        return new Highlights(highest, lowest, entries.size() - 1);
+    }
+
     record Month(YearMonth month, Entry first, Entry last) {
         Double percent() {
             return first.date().equals(last.date()) ? null : 100 * (last.kg() - first.kg()) / first.kg();

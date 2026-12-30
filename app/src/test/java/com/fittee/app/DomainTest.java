@@ -22,6 +22,24 @@ import static com.fittee.app.Training.Exercise.PULLUP;
 import static org.junit.Assert.*;
 
 public class DomainTest {
+    @Test public void weightHighlightsCoverSinglesPairsAndTies() {
+        assertEquals(new WeightHistory.Highlights(0, 0, 0), highlights(68.4));
+        assertEquals(List.of(0), highlights(68.4).points());
+        assertEquals(List.of(1, 0), highlights(64, 70.25).points());
+        assertEquals(List.of(0, 1), highlights(70.25, 64).points());
+        assertEquals(List.of(2), highlights(65, 65, 65).points());
+        assertEquals(List.of(2, 1), highlights(71, 64, 71).points());
+        assertEquals(List.of(0, 2), highlights(71, 64, 64).points());
+        assertEquals(List.of(2, 3, 4), highlights(71, 64, 71, 64, 69).points());
+    }
+
+    private static WeightHistory.Highlights highlights(double... values) {
+        var entries = new java.util.ArrayList<WeightHistory.Entry>();
+        for (int i = 0; i < values.length; i++) {
+            entries.add(new WeightHistory.Entry(DATE.plusDays(i), values[i]));
+        }
+        return WeightHistory.highlights(entries);
+    }
     private static final LocalDate DATE = LocalDate.of(2026, 1, 12);
 
     @Test public void dailyWeightReplacesAndPartsStayIndependentOfTraining() {

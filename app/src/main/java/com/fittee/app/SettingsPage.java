@@ -177,21 +177,21 @@ final class SettingsPage {
     }
 
     private void backupControls(LinearLayout body) {
-        action(body, "导出备份", false, this::exportFile);
-        action(body, "从文件恢复", false, this::importFile);
+        action(body, "导出", false, this::exportFile);
+        action(body, "导入", false, this::importFile);
         action(body, "本机快照", true, this::snapshots);
         for (BackupDrive drive : BackupDrive.values()) driveControls(body, drive);
     }
 
     private void driveControls(LinearLayout body, BackupDrive drive) {
         LinearLayout row = controlCard(body, drive.label);
-        addOption(row, ui.chip("上传新备份", false, () -> {
+        addOption(row, ui.chip("上传", false, () -> {
             if (driveInstalled(drive)) shareBackup(drive);
         }));
-        addOption(row, ui.chip("恢复备份", false, () -> {
+        addOption(row, ui.chip("下载", false, () -> {
             if (!driveInstalled(drive)) return;
-            new AlertDialog.Builder(app).setTitle("从 " + drive.label + " 选择备份")
-                    .setMessage("在文件选择器的侧栏打开 " + drive.label + "。读取并校验后会显示恢复预览。")
+            new AlertDialog.Builder(app).setTitle("从 " + drive.label + " 下载")
+                    .setMessage("在文件选择器的侧栏打开 " + drive.label + "。读取并校验后会显示下载预览。")
                     .setNegativeButton("取消", null)
                     .setPositiveButton("选择文件", (dialog, which) -> openPicker(backupPicker(), drive.request)).show();
         }));
@@ -207,16 +207,16 @@ final class SettingsPage {
 
     private boolean driveInstalled(BackupDrive drive) {
         if (drive.launchIntent(app) != null) return true;
-        app.alert("需要 " + drive.label, "请先安装并登录 " + drive.label + "。已下载的备份可用「从文件恢复」。");
+        app.alert("需要 " + drive.label, "请先安装并登录 " + drive.label + "。已下载的备份可用「导入」。");
         return false;
     }
 
     private void shareBackup(BackupDrive drive) {
-        new AlertDialog.Builder(app).setTitle("将备份交给 " + drive.label + "？")
+        new AlertDialog.Builder(app).setTitle("上传到 " + drive.label + "？")
                 .setMessage("备份含有体重和训练记录。请在云盘中确认账号、位置和上传结果。已有文件由云盘管理。")
-                .setNegativeButton("取消", null).setPositiveButton("转交云盘", (dialog, which) -> {
+                .setNegativeButton("取消", null).setPositiveButton("继续上传", (dialog, which) -> {
                     Backup.Data data = app.store.data();
-                    AlertDialog wait = busy("正在准备备份…");
+                    AlertDialog wait = busy("正在准备上传…");
                     app.async(() -> drive.stage(app, data), file -> {
                         wait.dismiss();
                         try {
@@ -224,11 +224,11 @@ final class SettingsPage {
                             app.toast("已转交，请在云盘确认上传");
                         } catch (RuntimeException error) {
                             file.delete();
-                            app.alert("云盘未接收备份", "可通过「导出备份」使用系统文件选择器保存。");
+                            app.alert("无法交给云盘", "可通过「导出」使用系统文件选择器保存。");
                         }
                     }, error -> {
                         wait.dismiss();
-                        app.alert("无法准备备份", "请检查设备可用空间后重试。");
+                        app.alert("无法准备上传", "请检查设备可用空间后重试。");
                     });
                 }).show();
     }
@@ -271,12 +271,12 @@ final class SettingsPage {
                 || data == null || data.getData() == null) return;
         Uri file = data.getData();
         if (drive != null && !drive.owns(app, file)) {
-            app.alert("所选文件不在 " + drive.label, "请在系统文件选择器的侧栏打开所选云盘。已下载到本机的文件可用「从文件恢复」。");
+            app.alert("所选文件不在 " + drive.label, "请在系统文件选择器的侧栏打开所选云盘。已下载到本机的文件可用「导入」。");
             return;
         }
         if (code == EXPORT) {
             Backup.Data snapshot = app.store.data();
-            AlertDialog wait = busy("正在写入备份文件…");
+            AlertDialog wait = busy("正在导出…");
             app.async(() -> {
                 byte[] bytes = LocalStore.encode(snapshot);
                 try (var output = app.getContentResolver().openOutputStream(file, "wt")) {
@@ -287,13 +287,13 @@ final class SettingsPage {
                 return null;
             }, value -> {
                 wait.dismiss();
-                app.toast("已导出备份");
+                app.toast("已导出");
             }, error -> {
                 wait.dismiss();
                 app.alert("导出失败", "无法完成写入。请检查所选位置的权限及可用空间。");
             });
         } else {
-            readBackup(drive == null ? "系统文件" : drive.label, () -> {
+            readBackup(drive == null ? "系统文件" : drive.label, drive == null ? "导入" : "下载", () -> {
                 try (var input = app.getContentResolver().openInputStream(file)) {
                     return Backup.decode(Backup.read(input, Backup.MAX_BYTES));
                 }
@@ -310,23 +310,23 @@ final class SettingsPage {
                 String stamp = name.length() > 23 ? name.substring(0, 23) : name;
                 String label = stamp.length() == 23 ? stamp.substring(0, 10) + " "
                         + stamp.substring(11, 19).replace('-', ':') : stamp;
-                action(body, label, false, () -> readBackup("本机快照", () -> LocalStore.readSnapshot(file)));
+                action(body, label, false, () -> readBackup("本机快照", "恢复", () -> LocalStore.readSnapshot(file)));
             }
         });
     }
 
-    private void readBackup(String source, java.util.concurrent.Callable<Backup.Data> read) {
+    private void readBackup(String source, String operation, java.util.concurrent.Callable<Backup.Data> read) {
         AlertDialog wait = busy("正在校验备份…");
         app.async(read, data -> {
             wait.dismiss();
-            preview(source, data);
+            preview(source, operation, data);
         }, error -> {
             wait.dismiss();
-            app.alert("无法读取备份", "文件无效、无法读取或版本不受支持。现有记录已保留。");
+            app.alert(operation + "失败", "文件无效、无法读取或版本不受支持。现有记录已保留。");
         });
     }
 
-    private void preview(String source, Backup.Data incoming) {
+    private void preview(String source, String operation, Backup.Data incoming) {
         long weights = incoming.days().values().stream().filter(day -> day.weight() != null).count();
         long parts = incoming.days().values().stream().filter(Backup.Day::manualParts).count();
         long sets = incoming.sessions().stream().mapToLong(Training.Session::setCount).sum();
@@ -335,25 +335,25 @@ final class SettingsPage {
                 "体重 %d 天\n手选部位 %d 天\n训练 %d 次，共 %d 组\n收藏食物 %d 项，动作 %d 项\n每周起始日 · 星期%s",
                 weights, parts, training, sets, incoming.favoriteFoods().size(), incoming.favoriteExercises().size(),
                 incoming.mondayFirst() ? "一" : "日");
-        new AlertDialog.Builder(app).setTitle("恢复预览")
+        new AlertDialog.Builder(app).setTitle(operation + "预览")
                 .setMessage("来源 · " + source + "\n\n" + message
                         + "\n\n确认后会先保存本机快照，再用备份替换本机记录、收藏和每周起始日。")
-                .setNegativeButton("取消", null).setPositiveButton("确认恢复", (dialog, which) -> restore(incoming)).show();
+                .setNegativeButton("取消", null).setPositiveButton("确认" + operation, (dialog, which) -> restore(incoming, operation)).show();
     }
 
-    private void restore(Backup.Data incoming) {
-        AlertDialog wait = busy("正在保存快照并恢复…");
+    private void restore(Backup.Data incoming, String operation) {
+        AlertDialog wait = busy("正在保存快照并" + operation + "…");
         app.async(() -> {
             app.store.restore(incoming);
             return null;
         }, value -> {
             wait.dismiss();
             app.training.resetSession();
-            app.toast("恢复完成");
+            app.toast(operation + "完成");
             show();
         }, error -> {
             wait.dismiss();
-            app.alert("恢复失败", "无法安全完成替换。现有记录已保留，可在本机快照中查看已保存的快照。");
+            app.alert(operation + "失败", "无法安全完成替换。现有记录已保留，可在本机快照中查看已保存的快照。");
         });
     }
 
