@@ -349,8 +349,7 @@ public final class DeviceChecks extends Instrumentation {
         File wrongSigner = new File(fixture, "foreign-key.apk");
         reject(() -> updates.validateApk(wrongSigner, manifest(wrongSigner)), "签名");
         File installed = new File(fixture, "same-version.apk");
-        var sameVersion = new Updates.Manifest("v0.1.0", "0.1.0", 1, "com.fittee.app", Updates.sha256(installed), installed.length());
-        reject(() -> updates.validateApk(installed, sameVersion), "版本");
+        reject(() -> updates.validateApk(installed, manifest(installed)), "版本");
     }
 
     private void openUpdateFixture() throws Exception {
@@ -383,7 +382,7 @@ public final class DeviceChecks extends Instrumentation {
         runOnMainSync(() -> {
             try {
                 available.set(activity.settings, new Updates.Release(manifest,
-                        URI.create("https://github.com/Flo-Ari/fittee/releases/download/v0.1.1/fittee.apk")));
+                        URI.create("https://github.com/Flo-Ari/fittee/releases/download/" + manifest.tag() + "/fittee.apk")));
                 activity.switchTab(MainActivity.Tab.SETTINGS);
             } catch (IllegalAccessException failure) {
                 throw new AssertionError(failure);
@@ -395,8 +394,11 @@ public final class DeviceChecks extends Instrumentation {
         while (!done.exists() && android.os.SystemClock.uptimeMillis() < end) Thread.sleep(250);
     }
 
-    private static Updates.Manifest manifest(File apk) throws Exception {
-        return new Updates.Manifest("v0.1.1", "0.1.1", 2, "com.fittee.app", Updates.sha256(apk), apk.length());
+    private Updates.Manifest manifest(File apk) throws Exception {
+        var info = getTargetContext().getPackageManager().getPackageArchiveInfo(apk.getPath(), 0);
+        if (info == null) throw new IOException("Unreadable APK fixture " + apk.getName());
+        return new Updates.Manifest("v" + info.versionName, info.versionName, info.getLongVersionCode(),
+                getTargetContext().getPackageName(), Updates.sha256(apk), apk.length());
     }
 
     private static void reject(CheckedWork work, String match) throws Exception {
