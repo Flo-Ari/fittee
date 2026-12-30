@@ -85,6 +85,7 @@ final class WeightAnalysis {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();
         private final PointF plotted = new PointF();
+        private final PointF extreme = new PointF();
         private final WeightHistory.Highlights highlights;
         private final double min;
         private final double max;
@@ -145,7 +146,7 @@ final class WeightAnalysis {
             path.rewind();
             paint.setColor(weightColor);
             for (int index = 0; index < entries.size(); index++) {
-                position(index, days, left, top, right, bottom);
+                position(plotted, index, days, left, top, right, bottom);
                 if (index == 0) path.moveTo(plotted.x, plotted.y);
                 else path.lineTo(plotted.x, plotted.y);
                 if (entries.size() <= 60) canvas.drawCircle(plotted.x, plotted.y, ui.dp(3), paint);
@@ -159,8 +160,9 @@ final class WeightAnalysis {
             float height = metrics.descent - metrics.ascent + ui.dp(4);
             float gap = ui.dp(5);
             for (int index : highlights.points()) {
-                position(index, days, left, top, right, bottom);
+                position(plotted, index, days, left, top, right, bottom);
                 float labelTop;
+                float avoidX = Float.NaN;
                 if (highlights.highest() != highlights.lowest() && index == highlights.highest()) {
                     labelTop = top - gap - height;
                 } else if (highlights.highest() != highlights.lowest() && index == highlights.lowest()) {
@@ -168,26 +170,42 @@ final class WeightAnalysis {
                 } else {
                     // Keep the latest label inside the plot while the extremes own the outer rows.
                     float above = plotted.y - gap - height;
-                    labelTop = above >= top ? above : plotted.y + gap;
+                    boolean abovePoint = above >= top;
+                    labelTop = abovePoint ? above : plotted.y + gap;
+                    if (highlights.highest() != highlights.lowest()) {
+                        position(extreme, abovePoint ? highlights.highest() : highlights.lowest(),
+                                days, left, top, right, bottom);
+                        // A nearby extreme's leader can cross the latest label's row.
+                        if (abovePoint ? extreme.y >= labelTop : extreme.y <= labelTop + height) {
+                            avoidX = extreme.x;
+                        }
+                    }
                 }
-                drawLabel(canvas, plotted, labelTop, height, metrics.ascent, value(index), left, right);
+                drawLabel(canvas, plotted, labelTop, height, metrics.ascent, value(index), left, right, avoidX);
             }
         }
 
-        private void position(int index, long days, float left, float top, float right, float bottom) {
+        private void position(PointF point, int index, long days, float left, float top, float right, float bottom) {
             var entry = entries.get(index);
             float x = days == 0 ? (left + right) / 2 : left
                     + (right - left) * (entry.date().toEpochDay() - entries.get(0).date().toEpochDay()) / days;
             float y = bottom - (float) ((entry.kg() - min) / (max - min)) * (bottom - top);
-            plotted.set(x, y);
+            point.set(x, y);
         }
 
         private void drawLabel(Canvas canvas, PointF point, float y, float height,
-                               float ascent, String value, float left, float right) {
+                               float ascent, String value, float left, float right, float avoidX) {
             float inset = ui.dp(4);
             float width = paint.measureText(value) + 2 * inset;
             if (width > right - left) return;
             float x = Math.max(left, Math.min(point.x - width / 2, right - width));
+            float clearance = ui.dp(7);
+            if (avoidX >= x - clearance && avoidX <= x + width + clearance) {
+                float before = avoidX - clearance - width;
+                float after = avoidX + clearance;
+                if (before >= left && (after + width > right || x - before <= after - x)) x = before;
+                else if (after + width <= right) x = after;
+            }
             float anchor = Math.max(x + inset, Math.min(point.x, x + width - inset));
             paint.setColor(weightColor);
             paint.setStrokeWidth(ui.dp(1));

@@ -76,6 +76,8 @@ public final class DeviceChecks extends Instrumentation {
                 assertWeightLabels(weight, ui, "最高 72.24，最低 66.5，最新 72.24", true, false, 66.5, 72.24);
                 assertWeightLabels(weight, ui, "最高 72.24，最低 66.5，最新 69.1", true, true, 72.24, 66.5, 69.1);
                 assertWeightLabels(weight, ui, "最高 72.24，最低 66.5，最新 66.5", true, false, 72.24, 66.5, 72.24, 66.5);
+                assertWeightLabels(weight, ui, "最高 68.46，最低 68.43，最新 68.44", true, true,
+                        68.45, 68.46, 68.43, 68.46, 68.44);
             });
         } finally {
             runOnMainSync(activity::finish);
