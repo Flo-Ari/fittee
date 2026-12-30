@@ -9,9 +9,7 @@ import android.widget.EditText;
 import android.widget.TextView;
 
 import java.io.IOException;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -22,8 +20,6 @@ import java.util.function.Predicate;
 final class FeedbackChecks {
     private static final String BODY = "  建议 🚴\n\n第二行\t \n";
     private static final String ORIGIN = "https://feedback.example.test";
-    private static final String SECRET = "a".repeat(64);
-    private static final String FOREIGN_SECRET = "b".repeat(64);
 
     static void run(Instrumentation test) throws Exception {
         Context context = test.getTargetContext();
@@ -91,72 +87,56 @@ final class FeedbackChecks {
                 "feedback editor does not use the dark theme colors");
     }
 
-    private static void verifyRetry(Instrumentation test, MainActivity activity) throws Exception {
+    private static void verifyRetry(Instrumentation test, MainActivity activity) throws InterruptedException {
         var store = activity.getSharedPreferences("feedback-fixture", Context.MODE_PRIVATE);
         store.edit().clear().commit();
-        var directory = Files.createTempDirectory(activity.getCacheDir().toPath(), "feedback-fixture");
-        var vault = new FeedbackSessionVault(directory.toFile(), ORIGIN);
         AtomicReference<String> key = new AtomicReference<>();
         AtomicInteger posts = new AtomicInteger();
-        AtomicInteger checks = new AtomicInteger();
         CountDownLatch began = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        var gateway = new FeedbackGateway(ORIGIN, (endpoint, secret, id, body) -> {
-            check(ORIGIN.equals(endpoint.getScheme() + "://" + endpoint.getAuthority()), "wrong gateway origin");
-            switch (endpoint.getPath()) {
-                case "/v1/apps/fittee/auth/start" -> {
-                    check(secret == null && id == null && body == null, "auth start sent credentials or a body");
-                    return login();
+        var gateway = new FeedbackGateway(ORIGIN, (endpoint, id, body) -> {
+            check((ORIGIN + "/v1/apps/fittee/feedback").equals(endpoint.toString()), "wrong gateway route");
+            check(id.matches("[0-9a-f]{32}"), "invalid feedback ID");
+            try {
+                var data = Backup.object(Backup.utf8(body));
+                check(data.length() == 1 && BODY.equals(data.getString("body")), "feedback body or fields were altered");
+            } catch (Exception error) {
+                throw new AssertionError(error);
+            }
+            int attempt = posts.incrementAndGet();
+            switch (attempt) {
+                case 1 -> {
+                    key.set(id);
+                    began.countDown();
+                    try { await(release); } catch (InterruptedException error) { throw new IOException(error); }
+                    return receipt(422, id, "rejected");
                 }
-                case "/v1/apps/fittee/auth/session" -> {
-                    check(id == null && body == null, "auth session sent a submission or a body");
-                    if (FOREIGN_SECRET.equals(secret)) return response(401, "{}");
-                    check(SECRET.equals(secret), "session check lost the credential");
-                    return checks.incrementAndGet() == 1 ? response(202, "{}") : response(200, "{\"expiresIn\":3600}");
+                case 2 -> {
+                    check(id.equals(key.get()), "unchanged rejected draft used a different ID");
+                    return receipt(422, id, "rejected");
                 }
-                case "/v1/apps/fittee/feedback" -> {
-                    check(SECRET.equals(secret) && id.matches("[0-9a-f]{32}"), "wrong feedback credential or ID");
-                    try {
-                        var data = Backup.object(Backup.utf8(body));
-                        check(data.length() == 1 && BODY.equals(data.getString("body")), "feedback body or fields were altered");
-                    } catch (Exception error) {
-                        throw new AssertionError(error);
-                    }
-                    int attempt = posts.incrementAndGet();
-                    if (attempt == 1) {
-                        key.set(id);
-                        began.countDown();
-                        try { await(release); } catch (InterruptedException error) { throw new IOException(error); }
-                        return receipt(422, id, "rejected");
-                    }
-                    if (attempt == 2) {
-                        check(!id.equals(key.getAndSet(id)), "rejected operation was resent with a terminal ID");
-                        throw new IOException("fixture lost the 201 receipt");
-                    }
-                    check(key.get().equals(id), "retry changed the idempotency key");
-                    return switch (attempt) {
-                        case 3 -> response(401, "{}");
-                        case 4 -> receipt(409, id, "wrong_account");
-                        case 5 -> receipt(200, "f".repeat(32), "sent");
-                        default -> receipt(200, id, "sent");
-                    };
+                case 3 -> {
+                    check(!id.equals(key.getAndSet(id)), "edited draft reused a rejected ID");
+                    throw new IOException("fixture lost the 201 receipt");
                 }
-                default -> throw new AssertionError("unexpected feedback path: " + endpoint);
+                case 4 -> {
+                    check(id.equals(key.get()), "retry changed the pending ID");
+                    return receipt(200, "f".repeat(32), "sent");
+                }
+                case 5 -> {
+                    check(id.equals(key.get()), "matching replay used a different ID");
+                    return receipt(200, id, "sent");
+                }
+                default -> throw new AssertionError("unexpected feedback submission");
             }
         });
-        var feedback = new Feedback(store, gateway, vault);
+        var feedback = new Feedback(store, gateway);
         try {
             feedback.saveDraft(BODY);
             check(Feedback.validBody("🚴".repeat(4096)) && !Feedback.validBody("🚴".repeat(4097)),
                     "feedback limit is not measured in UTF-8 bytes");
+            check(!Feedback.validBody("\u00a0\ufeff"), "invisible whitespace can be sent");
             check(posts.get() == 0, "editing sent feedback");
-            vault.save(new Feedback.Session(FOREIGN_SECRET, System.currentTimeMillis() + 60_000, false));
-            press(feedback);
-            check(feedback.state() == Feedback.State.AUTH_REQUIRED && posts.get() == 0 && BODY.equals(feedback.draft()),
-                    "cross-app authorization did not keep the draft");
-            authorize(feedback, posts, true);
-            var otherOriginVault = new FeedbackSessionVault(directory.toFile(), "https://other.example.test");
-            check(otherOriginVault.load() == null && vault.load() != null, "secure feedback session is not bound to the gateway");
             page(test, activity, feedback, root -> check(label(root, "发送").performClick(), "could not send draft"));
             try {
                 await(began);
@@ -176,71 +156,39 @@ final class FeedbackChecks {
                 check(label(root, "重试").performClick(), "could not retry after rejection");
             });
             finish(feedback);
-            var reopened = new Feedback(store, gateway, new FeedbackSessionVault(directory.toFile(), ORIGIN));
+            page(test, activity, feedback, root -> {
+                EditText editor = (EditText) find(root, view -> view instanceof EditText);
+                editor.setText(BODY + "续");
+                editor.setText(BODY);
+                check(label(root, "发送").performClick(), "could not send a revised draft");
+            });
+            finish(feedback);
+            var reopened = new Feedback(store, gateway);
             check(reopened.state() == Feedback.State.UNKNOWN && BODY.equals(reopened.draft()), "pending send did not survive reopen");
             page(test, activity, reopened, root -> {
                 label(root, "发送结果待确认，草稿已保留。");
                 check(label(root, "重试").performClick(), "could not check pending send");
             });
             finish(reopened);
-            check(reopened.state() == Feedback.State.AUTH_REQUIRED && BODY.equals(reopened.draft()) && reopened.draftLocked(),
-                    "expired session lost an earlier pending send");
-            authorize(reopened, posts, false);
-            press(reopened);
-            check(reopened.state() == Feedback.State.WRONG_ACCOUNT && reopened.draftLocked(), "wrong account cleared a pending send");
-            authorize(reopened, posts, false);
-            press(reopened);
             check(reopened.state() == Feedback.State.UNKNOWN && BODY.equals(reopened.draft()), "wrong receipt ID cleared a pending send");
             page(test, activity, reopened, root -> check(label(root, "重试").performClick(), "could not retry again"));
             finish(reopened);
-            check(posts.get() == 6 && reopened.state() == Feedback.State.SENT && reopened.draft().isEmpty(),
+            check(posts.get() == 5 && reopened.state() == Feedback.State.SENT && reopened.draft().isEmpty(),
                     "confirmed send did not clear the draft");
             page(test, activity, reopened, root -> {
                 label(root, "已发送");
                 check(!label(root, "发送").isEnabled(), "send enabled after clearing the draft");
             });
             reopened.send();
-            check(posts.get() == 6, "an already sent draft could be submitted again");
+            check(posts.get() == 5, "an already sent draft could be submitted again");
         } finally {
             store.edit().clear().commit();
-            vault.save(null);
-            Files.deleteIfExists(directory);
         }
-    }
-
-    private static FeedbackGateway.Response login() {
-        String callback = "https%3A%2F%2Ffeedback.example.test%2Fv1%2Fauth%2Fgithub";
-        String url = "https://github.com/login/oauth/authorize?redirect_uri=" + callback
-                + "&state=fittee." + "c".repeat(64) + "&code_challenge_method=S256&code_challenge=" + "A".repeat(43);
-        return response(201, "{\"secret\":\"" + SECRET + "\",\"authorizationUrl\":\"" + url + "\",\"expiresIn\":600}");
     }
 
     private static FeedbackGateway.Response receipt(int code, String id, String status) {
-        return response(code, "{\"submissionId\":\"" + id + "\",\"status\":\"" + status + "\"}");
-    }
-
-    private static FeedbackGateway.Response response(int code, String body) {
-        return new FeedbackGateway.Response(code, body.getBytes(StandardCharsets.UTF_8));
-    }
-
-    private static void authorize(Feedback feedback, AtomicInteger posts, boolean wait) throws InterruptedException {
-        int before = posts.get();
-        press(feedback);
-        check(feedback.state() == Feedback.State.AUTH_WAITING
-                && URI.create("https://github.com/login/oauth/authorize").getHost().equals(feedback.takeAuthorization().getHost()),
-                "authorization did not produce a browser link");
-        press(feedback);
-        if (wait) {
-            check(feedback.state() == Feedback.State.AUTH_WAITING, "pending authorization was treated as complete");
-            press(feedback);
-        }
-        check(feedback.state() == Feedback.State.AUTH_READY && posts.get() == before,
-                "checking authorization sent a comment or failed to authorize");
-    }
-
-    private static void press(Feedback feedback) throws InterruptedException {
-        feedback.send();
-        finish(feedback);
+        String json = "{\"submissionId\":\"" + id + "\",\"status\":\"" + status + "\"}";
+        return new FeedbackGateway.Response(code, json.getBytes(StandardCharsets.UTF_8));
     }
 
     private static void page(Instrumentation test, MainActivity activity, Feedback feedback, Consumer<View> check) {

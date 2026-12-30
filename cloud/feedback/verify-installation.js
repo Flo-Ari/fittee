@@ -24,24 +24,24 @@ async function request(path, credential, method = 'GET', body) {
 
 async function verify() {
   const secretFile = process.argv[2];
-  const { GITHUB_APP_CLIENT_ID: clientId, GITHUB_INSTALLATION_ID: installationId } = process.env;
-  if (!secretFile || !/^[A-Za-z0-9._-]+$/.test(clientId ?? '') || !/^[1-9]\d*$/.test(installationId ?? '')) {
-    throw new Error('Supply the protected secrets file, GITHUB_APP_CLIENT_ID and GITHUB_INSTALLATION_ID.');
+  const { GITHUB_APP_ID: appId, GITHUB_INSTALLATION_ID: installationId } = process.env;
+  if (!secretFile || !/^[1-9]\d*$/.test(appId ?? '') || !/^[1-9]\d*$/.test(installationId ?? '')) {
+    throw new Error('Supply the protected secrets file, GITHUB_APP_ID and GITHUB_INSTALLATION_ID.');
   }
   let key;
   try {
     const secrets = JSON.parse(await readFile(secretFile, 'utf8'));
-    if (!secrets.GITHUB_APP_CLIENT_SECRET) throw new Error();
     key = await importPKCS8(secrets.GITHUB_APP_PRIVATE_KEY, 'RS256');
   } catch {
     throw new Error('Cannot load the GitHub App credentials from the protected secrets file.');
   }
   const now = Math.floor(Date.now() / 1000);
-  const jwt = await new SignJWT({}).setProtectedHeader({ alg: 'RS256' }).setIssuer(clientId)
+  const jwt = await new SignJWT({}).setProtectedHeader({ alg: 'RS256' }).setIssuer(appId)
     .setIssuedAt(now - 30).setExpirationTime(now + 300).sign(key);
   const app = await request('/app', jwt);
   const { metadata, issues, ...other } = app.permissions ?? {};
-  if (app.owner?.login !== 'Flo-Ari' || metadata !== 'read' || issues !== 'write' || Object.keys(other).length) {
+  if (String(app.id) !== appId || app.owner?.login !== 'Flo-Ari' || metadata !== 'read'
+      || issues !== 'write' || Object.keys(other).length) {
     throw new Error('The GitHub App must belong to Flo-Ari and have only Issues write and Metadata read.');
   }
   const installs = await request('/app/installations?per_page=2', jwt);

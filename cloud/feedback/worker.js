@@ -1,19 +1,22 @@
 // Apache-2.0
 import { importPKCS8, SignJWT } from 'jose';
-import { bearer, browserResult, FeedbackLogin, hash, json } from './authorization.js';
 
 const api = 'https://api.github.com';
 const issue = '/repos/Flo-Ari/fittee/issues/5';
 const repositoryId = 1512732986;
+const feedbackPath = '/v1/apps/fittee/feedback';
 const idPattern = /^[a-f0-9]{32}$/;
 const encoder = new TextEncoder();
+const maxBodyBytes = 16_384;
+const maxRequestBytes = 100_000;
+const minuteLimit = 12;
+const dailyLimit = 60;
+const json = (status, body = {}) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 const receipt = (code, submissionId, status) => json(code, { submissionId, status });
 
-function route(url) {
-  if (url.pathname === '/v1/auth/github') return 'callback';
-  if (url.search) return;
-  if (url.pathname === '/healthz') return 'health';
-  return /^\/v1\/apps\/fittee\/(auth\/start|auth\/session|feedback)$/.exec(url.pathname)?.[1];
+async function bodyHash(body) {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(body)));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
 function github(path, authorization, payload) {
@@ -33,16 +36,15 @@ function github(path, authorization, payload) {
 }
 
 async function readBody(request) {
-  const limit = 100_000;
-  if (!request.body || Number(request.headers.get('Content-Length')) > limit) return null;
-  const buffer = new Uint8Array(limit);
+  if (!request.body || Number(request.headers.get('Content-Length')) > maxRequestBytes) return null;
+  const buffer = new Uint8Array(maxRequestBytes);
   const reader = request.body.getReader();
   let size = 0;
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (size + value.length > limit) {
+      if (size + value.length > maxRequestBytes) {
         await reader.cancel();
         return null;
       }
@@ -52,21 +54,9 @@ async function readBody(request) {
     const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, size)));
     if (!value || typeof value.body !== 'string' || Object.keys(value).length !== 1) return null;
     const { body } = value;
-    return body.isWellFormed() && body.trim() && encoder.encode(body).length <= 16_384 ? body : null;
+    return body.isWellFormed() && body.trim() && encoder.encode(body).length <= maxBodyBytes ? body : null;
   } catch {
     return null;
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-async function hasBody(request) {
-  if (!request.body) return false;
-  const reader = request.body.getReader();
-  try {
-    const { done } = await reader.read();
-    if (!done) await reader.cancel();
-    return !done;
   } finally {
     reader.releaseLock();
   }
@@ -75,26 +65,17 @@ async function hasBody(request) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const action = route(url);
-    if (!action) return json(404);
-    const health = action === 'health';
-    const callback = action === 'callback';
-    if (request.method !== (health || callback ? 'GET' : 'POST')) return json(405);
-    if (!env.FEEDBACK_ORIGIN || !/^[A-Za-z0-9._-]+$/.test(env.GITHUB_APP_CLIENT_ID ?? '') ||
-        !env.GITHUB_APP_CLIENT_SECRET || !env.GITHUB_APP_PRIVATE_KEY ||
+    const health = url.pathname === '/healthz';
+    if (url.search || (!health && url.pathname !== feedbackPath)) return json(404);
+    if (request.method !== (health ? 'GET' : 'POST')) return json(405);
+    if (env.FEEDBACK_ENABLED !== 'true' || !env.FEEDBACK_ORIGIN || !/^[1-9]\d*$/.test(env.GITHUB_APP_ID ?? '') ||
+        !env.GITHUB_APP_PRIVATE_KEY ||
         !/^[1-9]\d*$/.test(env.GITHUB_INSTALLATION_ID ?? '')) return json(503);
     if (url.protocol !== 'https:' || url.origin !== env.FEEDBACK_ORIGIN) return json(404);
     if (health) return json(200, { status: 'ok' });
-    if (callback) {
-      const states = url.searchParams.getAll('state');
-      if (states.length !== 1 || !/^fittee\.[a-f0-9]{64}$/.test(states[0])) return browserResult(false);
-    }
     try {
-      if (action === 'auth/start' || action === 'feedback') {
-        const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-        const key = `${action}:${ip}`;
-        if (!(await env.FEEDBACK_REQUESTS.limit({ key })).success) return json(429);
-      }
+      const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+      if (!(await env.FEEDBACK_REQUESTS.limit({ key: ip })).success) return json(429);
       return await env.FEEDBACK.getByName(issue).fetch(request);
     } catch {
       return json(503);
@@ -107,7 +88,6 @@ export class FeedbackLedger {
     this.ctx = ctx;
     this.storage = ctx.storage.kv;
     this.env = env;
-    this.preparing = new Set();
   }
 
   async installationToken() {
@@ -116,7 +96,7 @@ export class FeedbackLedger {
     const now = Math.floor(Date.now() / 1000);
     const assertion = await new SignJWT({})
       .setProtectedHeader({ alg: 'RS256' })
-      .setIssuer(env.GITHUB_APP_CLIENT_ID)
+      .setIssuer(env.GITHUB_APP_ID)
       .setIssuedAt(now - 60)
       .setExpirationTime(now + 540)
       .sign(key);
@@ -130,65 +110,54 @@ export class FeedbackLedger {
 
   async fetch(request) {
     const url = new URL(request.url);
-    const action = route(url);
-    if (!action || action === 'health' || issue !== this.ctx.id.name) return json(404);
-    this.login ??= new FeedbackLogin(this.ctx.storage.sql, this.env, repositoryId);
-    if (action === 'callback') return this.login.callback(url);
-    if (action !== 'feedback' && await hasBody(request)) return json(400);
-    if (action === 'auth/start') {
-      if (request.headers.has('Authorization')) return json(400);
-      return this.login.start();
-    }
-    const secret = bearer(request);
-    if (!secret) return json(401);
-    if (action === 'auth/session') return this.login.status(secret);
-    const actor = (await this.login.session(secret))?.actor;
-    if (!actor) return json(401);
+    if (url.pathname !== feedbackPath || url.search || issue !== this.ctx.id.name) return json(404);
+    if (request.method !== 'POST') return json(405);
     const id = request.headers.get('Idempotency-Key');
-    if (!idPattern.test(id ?? '') || !/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type') ?? '')) return json(400);
+    if (request.headers.has('Authorization') || !idPattern.test(id ?? '') ||
+        !/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type') ?? '')) return json(400);
     const body = await readBody(request);
-    if (body === null) return json(400, { code: 'invalid_body' });
-    return this.submit(actor, id, body);
+    if (body === null) return receipt(422, id, 'rejected');
+    return this.submit(id, body);
   }
 
-  async submit(actor, id, body) {
-    const bodyHash = await hash(body);
+  reserve(key, id, operation, now) {
+    return this.ctx.storage.transactionSync(() => {
+      const existing = this.storage.get(key);
+      if (existing) {
+        if (existing.hash !== operation.hash) return receipt(409, id, 'conflict');
+        if (existing.status === 'sent') return receipt(200, id, 'sent');
+        if (existing.status === 'rejected') return receipt(422, id, 'rejected');
+        if (existing.status !== 'retryable') return json(202);
+      }
+      if (now < (this.storage.get('rate:retry-after') ?? 0)) return json(429);
+      const minute = Math.floor(now / 60_000);
+      const day = Math.floor(now / 86_400_000);
+      const minuteRate = this.storage.get('rate:minute');
+      const dailyRate = this.storage.get('rate:day');
+      const minuteCount = minuteRate?.minute === minute ? minuteRate.count : 0;
+      const dailyCount = dailyRate?.day === day ? dailyRate.count : 0;
+      if (minuteCount >= minuteLimit || dailyCount >= dailyLimit) return json(429);
+      this.storage.put('rate:minute', { minute, count: minuteCount + 1 });
+      this.storage.put('rate:day', { day, count: dailyCount + 1 });
+      this.storage.put(key, operation);
+      return null;
+    });
+  }
+
+  async submit(id, body) {
     const key = `operation:${id}`;
-    const existing = this.storage.get(key);
-    if (existing) {
-      if (existing.actor !== actor) return receipt(409, id, 'wrong_account');
-      if (existing.hash !== bodyHash) return json(409);
-      if (existing.status === 'sent') return receipt(200, id, 'sent');
-      if (existing.status === 'rejected') return receipt(422, id, 'rejected');
-      return json(202);
-    }
-    if (this.preparing.has(id)) return json(202);
+    const operation = { hash: await bodyHash(body), status: 'pending' };
+    const previous = this.reserve(key, id, operation, Date.now());
+    if (previous) return previous;
 
-    const now = Date.now();
-    if (now < (this.storage.get('rate:retry-after') ?? 0)) return json(429);
-    const minute = Math.floor(now / 60_000);
-    const actorRateKey = 'rate:actors';
-    const actorRates = this.storage.get(actorRateKey);
-    const accounts = actorRates?.minute === minute ? actorRates.accounts : {};
-    const globalRate = this.storage.get('rate:global');
-    const attempts = rate => rate?.minute === minute ? rate.attempts : 0;
-    if ((accounts[actor] ?? 0) >= 2 || attempts(globalRate) >= 12) return json(429);
-    accounts[actor] = (accounts[actor] ?? 0) + 1;
-    this.storage.put(actorRateKey, { minute, accounts });
-    this.storage.put('rate:global', { minute, attempts: attempts(globalRate) + 1 });
-
-    this.preparing.add(id);
+    // The output gate persists the reservation and quota before any upstream call.
     let token;
     try {
       token = await this.installationToken();
     } catch {
+      this.storage.put(key, { ...operation, status: 'retryable' });
       return json(503);
-    } finally {
-      this.preparing.delete(id);
     }
-    // Commit the reservation before the outbound write through the output gate.
-    const operation = { actor, hash: bodyHash, status: 'pending' };
-    this.storage.put(key, operation);
     try {
       const result = await github(`${issue}/comments`, `Bearer ${token}`, { body });
       if (result.status === 201) {
@@ -200,17 +169,18 @@ export class FeedbackLedger {
       if (result.status === 429 || (result.status === 403 && (retryAfter > 0 || primaryLimit))) {
         const now = Date.now();
         const reset = primaryLimit ? Number(result.headers.get('X-RateLimit-Reset')) * 1000 : 0;
-        const current = this.storage.get('rate:retry-after') ?? 0;
-        this.storage.put('rate:retry-after', Math.max(now + (retryAfter || 60) * 1000, reset || 0, current));
-        this.storage.delete(key);
+        this.ctx.storage.transactionSync(() => {
+          const current = this.storage.get('rate:retry-after') ?? 0;
+          this.storage.put('rate:retry-after', Math.max(now + (retryAfter || 60) * 1000, reset || 0, current));
+          this.storage.put(key, { ...operation, status: 'retryable' });
+        });
         return json(429);
       }
-      if (result.status === 401) {
-        // GitHub declined the token before writing the comment; try a fresh token later.
-        this.storage.delete(key);
+      if ([401, 403, 404, 410].includes(result.status)) {
+        this.storage.put(key, { ...operation, status: 'retryable' });
         return json(503);
       }
-      if ([400, 403, 404, 410, 422].includes(result.status)) {
+      if ([400, 422].includes(result.status)) {
         this.storage.put(key, { ...operation, status: 'rejected' });
         return receipt(422, id, 'rejected');
       }

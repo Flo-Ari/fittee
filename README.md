@@ -63,27 +63,16 @@ python3 tools/prepare_android_update.py app/build/outputs/apk/release/app-releas
 
 ## 反馈服务
 
-Fittee 使用专用 Cloudflare Worker、SQLite Durable Object 和 GitHub App。Worker 将 `fittee` 固定映射到 `Flo-Ari/fittee` 的 [反馈串 #5](https://github.com/Flo-Ari/fittee/issues/5)。授权在用户浏览器中完成，评论作者是 Fittee 的 GitHub App。鉴权记录、去重状态和写权限凭据都由 Fittee 的独立 Worker 管理。
+用户在「设置 → 反馈」编辑并主动发送，无需 GitHub 账号或登录。客户端经 `POST /v1/apps/fittee/feedback` 只提交 UTF-8 原文和 `Idempotency-Key`。评论由 Fittee 专用 GitHub App 发到公开的 [Flo-Ari/fittee Issue #5](https://github.com/Flo-Ari/fittee/issues/5)，App 凭据只保存在 Worker 服务端。
 
-正式构建使用仓库变量 `FITTEE_FEEDBACK_ORIGIN` 的值 `https://fittee-issue-feedback.ari3473335390.workers.dev`。本地签名时也应在构建环境中设置该变量。未配置时，应用仍可编辑和保存本机草稿，点击发送会显示服务暂未开通。授权通过 `POST /v1/apps/fittee/auth/start` 开始，用户返回后可检查授权并主动点击发送。App 只在 Android Keystore 保护的本机存储中保存有时限的反馈会话。
+正式构建使用仓库变量 `FITTEE_FEEDBACK_ORIGIN` 的值 `https://fittee-issue-feedback.ari3473335390.workers.dev`。未配置地址时，应用仍可编辑和保存本机草稿，点击发送会显示服务暂未开通。新 Worker 默认关闭，公开引导页和已发布 APK 保持原样。
 
-反馈经 `POST /v1/apps/fittee/feedback` 发送 UTF-8 原文。App 持久保存提交编号和草稿，收到对应的成功回执后才清除草稿。结果不明时可用原提交编号重试，跨账号重试须重新授权首次发送的账号。
+App 在发送前持久保存编号和草稿，收到匹配的成功回执后才清除草稿。发送结果不明时，重试沿用原编号和原文。Worker 在同一 SQLite 事务内保留正文摘要、编号和发送额度。GitHub 可能已写入但回执不明时，同编号保持待确认，避免重复评论。正文上限为 16 KiB，JSON 请求体上限为 100,000 字节。边缘对每个来源 IP 每分钟限 12 个请求，Durable Object 全局每分钟最多接受 12 次发送尝试，按 UTC 日最多 60 次。接口允许无账号发送，这些限制用于降低滥用。
 
-### 部署 Fittee 专用 Worker
+### 测试与后续配置
 
-1. 在 `cloud/feedback` 使用 Node.js 22.19 或更新版本执行 `npm ci`、`npm test`、`npm run check`。测试运行 Workerd 并模拟 GitHub，检查只构建 Worker。用 `npx wrangler whoami` 核对 Cloudflare 登录。首次使用时，在 Cloudflare Workers Free 账户内通过 `npx wrangler login` 登录，并使用该账户的 `workers.dev` 子域。Fittee 的 Worker 名称为 `fittee-issue-feedback`。 [Cloudflare 免费计划限制](https://developers.cloudflare.com/workers/platform/limits/) · [SQLite Durable Objects](https://developers.cloudflare.com/durable-objects/get-started/)
-2. 在 Flo-Ari 个人账户注册专用公开 GitHub App，使一般 GitHub 用户可授权。回调 URL 为 `<Fittee Worker 的 HTTPS origin>/v1/auth/github`。禁用 Webhook 和 Device Flow，启用到期用户令牌。仓库权限只设 Issues 读写，保留 GitHub 默认的 Metadata 读取。安装时选 **Only select repositories**，仅勾选 `Flo-Ari/fittee`。 [GitHub App 注册](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) · [GitHub App 安装](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app)
-3. 公开配置为 `FEEDBACK_ORIGIN`、`GITHUB_APP_CLIENT_ID` 和 `GITHUB_INSTALLATION_ID`。在工作区外受保护的 JSON 文件中保存 `GITHUB_APP_CLIENT_SECRET` 与 PKCS#8 格式的 `GITHUB_APP_PRIVATE_KEY`。私钥由 GitHub 生成 PKCS#1 时，可在受保护位置用 `openssl pkcs8 -topk8 -nocrypt` 转换。从已配置的环境运行以下命令。 [Cloudflare Worker 密钥](https://developers.cloudflare.com/workers/configuration/secrets/)
+在 `cloud/feedback` 使用 Node.js 22.19 或更新版本运行 `npm ci`、`npm test` 和 `npm run check`。测试使用隔离的本地 Workerd、SQLite 状态与 GitHub 替身，构建检查为 dry run。受控测试不向公开 Issue 发评论。 [SQLite Durable Objects](https://developers.cloudflare.com/durable-objects/get-started/)
 
-```sh
-npm run verify-installation -- "$FITTEE_WORKER_SECRETS_FILE"
-npx wrangler deploy \
-  --var "FEEDBACK_ORIGIN:$FEEDBACK_ORIGIN" \
-  --var "GITHUB_APP_CLIENT_ID:$GITHUB_APP_CLIENT_ID" \
-  --var "GITHUB_INSTALLATION_ID:$GITHUB_INSTALLATION_ID" \
-  --secrets-file "$FITTEE_WORKER_SECRETS_FILE"
-curl --fail --silent --show-error "$FEEDBACK_ORIGIN/healthz" \
-  | python3 -c 'import json, sys; sys.exit(0 if json.load(sys.stdin).get("status") == "ok" else 1)'
-```
+以后部署时，复用 Fittee 专用 GitHub App。安装范围仅为 `Flo-Ari/fittee`，权限为 Issues 读写及 GitHub 的 Metadata 读取。Worker 配置 `FEEDBACK_ORIGIN`、`GITHUB_APP_ID`、`GITHUB_INSTALLATION_ID`，并以 Secret 注入 PKCS#8 格式的 `GITHUB_APP_PRIVATE_KEY`。`npm run verify-installation -- <受保护的 secrets 文件>` 可在 App ID 和 Installation ID 已设置时核验范围。 [GitHub App 安装令牌](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app) · [Cloudflare Worker Secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
 
-安装核验确认 GitHub App 只安装在 `Flo-Ari/fittee`，Worker 为评论生成的安装令牌也只允许该仓库的 Issues 写入。`GET /healthz` 确认公开 HTTPS 入口和 Worker 的必填配置，浏览器授权和发评论用受控 GitHub 替身验证。部署后将同一 origin 配置为 `FITTEE_FEEDBACK_ORIGIN` 构建下一版签名 APK。
+`FEEDBACK_ENABLED` 默认为关闭。以后单独批准上线时，先核验安装范围，再启用该开关。仅用 `GET /healthz` 核对公开入口和必填配置。当前工作无需配置任何生产凭据。
