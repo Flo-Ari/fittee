@@ -73,6 +73,6 @@ App 在发送前持久保存编号和草稿，收到匹配的成功回执后才�
 
 在 `cloud/feedback` 使用 Node.js 22.19 或更新版本运行 `npm ci`、`npm test` 和 `npm run check`。测试使用隔离的本地 Workerd、SQLite 状态与 GitHub 替身，构建检查为 dry run。受控测试不向公开 Issue 发评论。 [SQLite Durable Objects](https://developers.cloudflare.com/durable-objects/get-started/)
 
-以后部署时，复用 Fittee 专用 GitHub App。安装范围仅为 `Flo-Ari/fittee`，权限为 Issues 读写及 GitHub 的 Metadata 读取。Worker 配置 `FEEDBACK_ORIGIN`、`GITHUB_APP_ID`、`GITHUB_INSTALLATION_ID`，并以 Secret 注入 PKCS#8 格式的 `GITHUB_APP_PRIVATE_KEY`。`npm run verify-installation -- <受保护的 secrets 文件>` 可在 App ID 和 Installation ID 已设置时核验范围。 [GitHub App 安装令牌](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app) · [Cloudflare Worker Secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
+以后部署时，复用 Fittee 专用 GitHub App。安装范围仅为 `Flo-Ari/fittee`，权限为 Issues 读写及 GitHub 的 Metadata 读取。Worker 配置 `FEEDBACK_ORIGIN`、`GITHUB_APP_ID`、`GITHUB_INSTALLATION_ID`，并以 Secret 注入 PKCS#8 格式的 `GITHUB_APP_PRIVATE_KEY`。`npm run verify-installation -- <公开 App ID 或 Client ID> <本地私钥或受保护 secrets 文件>` 可核验范围并输出数字 `App ID` 和 `Installation ID`（也兼容通过 `GITHUB_APP_ID` 及可选 `GITHUB_INSTALLATION_ID` 环境变量运行）。 [GitHub App 安装令牌](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app) · [Cloudflare Worker Secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
 
 `FEEDBACK_ENABLED` 默认为关闭。以后单独批准上线时，先核验安装范围，再启用该开关。仅用 `GET /healthz` 核对公开入口和必填配置。当前工作无需配置任何生产凭据。
