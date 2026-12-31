@@ -4,16 +4,17 @@ Fittee 是一款简体中文 Android 应用，面向力量训练记录、体重�
 
 ## 下载与使用
 
-从 [GitHub Releases](https://github.com/Flo-Ari/fittee/releases/latest) 下载 `fittee.apk` 后安装。用过早期调试签名安装包的用户，请先从「设置 → 数据」导出备份，卸载旧包，安装下载的 APK，再导入备份。跨签名安装后需要重新配置视觉服务。
+从 [GitHub Releases](https://github.com/Flo-Ari/fittee/releases/latest) 下载 `fittee.apk` 后安装。用过早期调试签名安装包的用户，请先从「设置 → 数据」选择「导出」，卸载旧包并安装下载的 APK，再选择「导入」。跨签名安装后需要重新配置视觉服务。
 
 - 底部标签可点按，也可横向拖动切换。月历、横向筛选条、图表和系统边缘手势由各自的控件处理。
-- 在「日历」选中日期后可编辑体重、查看该日训练。体重分析按记录日期画折线，每个有记录的自然月按「末次减首次，再除以首次」显示增减百分比。只有一条时显示数据不足。训练部位会按训练日期汇总。勾选部位或点击「清空部位」会保存整组手动值，点击「恢复自动」可再次按训练记录汇总。
-- 在「健身 → 训练」点动作卡直接填写正式组。顶部日历图标可设置整次训练的日期和开始、结束时间，也可开始「新一次训练」。日期默认今天，开始和结束时间默认当前时间。结束时间早于开始时间时显示为次日，训练归入开始日期。同次训练的各动作共用时间。录入窗口底部可收藏动作。打开历史训练可修改日期、时间和正式组，也可继续录入该次训练。
+- 在「日历」选中日期后可编辑体重、查看该日训练。体重趋势图标注最高、最低和最新记录的数值，每个有记录的自然月按「末次减首次，再除以首次」显示增减百分比。一个月只有一条记录时显示数据不足。训练部位会按训练日期汇总。调整复选框会保存整组手动值，点击「恢复自动」可再次按训练记录汇总。
+- 在「健身 → 训练」点动作卡直接填写正式组。顶部时钟旁的「计时」可设置整次训练的日期和开始、结束时间，也可开始「新一次训练」。日期默认今天，开始和结束时间默认当前时间。结束时间早于开始时间时显示为次日，训练归入开始日期。同次训练的各动作共用时间。录入窗口底部可收藏动作。打开历史训练可修改日期、时间和正式组，也可继续录入该次训练。
 - 「健身 → 分析」显示已有记录的动作。并列最重组取次数最高的一组，自重动作分别统计无负重次数和最重外加重量。计时动作取单组最长时间，爬坡按同一坡度和速度取每次训练的最长时间，以分钟绘图。
 - 在「热量」按类别查看食物、基础代谢、力量训练及有氧项目。食物支持搜索、收藏、按份数或克数换算。拍照时先预览，点击「确认发送」后才向配置的服务发送照片。识别结果提供名称，热量取自选中的本地参考条目。
-- 在「设置 → 数据」通过系统文件选择器导出或恢复，也可向已安装的 Google Drive、OneDrive 分享备份或从该提供方选择。恢复前可预览记录和收藏。确认后先保存本机快照，再整体替换数据。
+- 在「设置 → 数据」使用「导出」或「导入」来保存或选择本地文件，也可对已安装的 Google Drive、OneDrive 使用「上传」或「下载」。从文件或云盘恢复数据前可预览记录和收藏。确认后先保存本机快照，再整体替换数据。
 - 在「设置 → 偏好」直接选择浅色、深色或跟随系统，也可选择每周从星期一或星期日开始。
 - 在「设置 → 应用」查看当前版本、检查和下载更新，管理或安装已缓存的更新。应用启动会自动检查。安装包通过完整性、应用标识、版本及签名校验后，交由 Android 系统确认。
+- 在「设置 → 反馈」编辑建议。草稿保存在本机，发送成功后清空。部署反馈服务的版本会把正文发布到 [Fittee 反馈串](https://github.com/Flo-Ari/fittee/issues/5)。
 
 ### 旧记录迁移
 
@@ -49,7 +50,7 @@ Fittee 是一款简体中文 Android 应用，面向力量训练记录、体重�
 
 ```sh
 python3 tools/prepare_android_update.py app/build/outputs/apk/release/app-release.apk \
-  v0.3.0 out/android --build-tools "$ANDROID_HOME/build-tools/35.0.0"
+  v0.4.0 out/android --build-tools "$ANDROID_HOME/build-tools/35.0.0"
 ```
 
 附件包括 `fittee.apk`、`android-update.json` 和 `SHA256SUMS`。面向用户的 APK 通过 `Flo-Ari/fittee` 的 GitHub Releases 发布。应用读取最新 Release 的清单，核对标签、应用标识、APK 大小、SHA-256、版本和签名证书，再交由系统安装界面确认安装。
@@ -59,3 +60,19 @@ python3 tools/prepare_android_update.py app/build/outputs/apk/release/app-releas
 将正式的 `v主版本.次版本.修订版本` Git 标签指向已验证的交付提交。正式 Release 发布后，`version-tags.yml` 核实远端标签、GitHub「最新正式版」、已签名 APK 和更新清单。必要时，可用同一工作流的手动运行入口补跑。
 
 按三个版本号分量的数值降序保留最近三个正式版本标签。第四及更早的远端正式版本标签才进入清理计划，其他标签照常保留。流程只操作 Git 标签，核对清理前后的 Release、上传附件以及最新正式版。若核对失败，流程用之前保存的 Git 对象恢复删除的标签。GitHub 锁定的不可变 Release 标签继续保留，并在任务日志中列明。GitHub 按标签动态生成的源码归档取决于对应 Git 标签。 [GitHub 不可变 Release](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
+
+## 反馈服务
+
+用户在「设置 → 反馈」编辑并主动发送，无需 GitHub 账号或登录。客户端经 `POST /v1/apps/fittee/feedback` 只提交 UTF-8 原文和 `Idempotency-Key`。评论由 Fittee 专用 GitHub App 发到公开的 [Flo-Ari/fittee Issue #5](https://github.com/Flo-Ari/fittee/issues/5)，App 凭据只保存在 Worker 服务端。
+
+正式构建使用仓库变量 `FITTEE_FEEDBACK_ORIGIN` 的值 `https://fittee-issue-feedback.ari3473335390.workers.dev`。未配置地址时，应用仍可编辑和保存本机草稿，点击发送会显示服务暂未开通。新 Worker 默认关闭，公开引导页和已发布 APK 保持原样。
+
+App 在发送前持久保存编号和草稿，收到匹配的成功回执后才清除草稿。发送结果不明时，重试沿用原编号和原文。Worker 在同一 SQLite 事务内保留正文摘要、编号和发送额度。GitHub 可能已写入但回执不明时，同编号保持待确认，避免重复评论。正文上限为 16 KiB，JSON 请求体上限为 100,000 字节。边缘对每个来源 IP 每分钟限 12 个请求，Durable Object 全局每分钟最多接受 12 次发送尝试，按 UTC 日最多 60 次。接口允许无账号发送，这些限制用于降低滥用。
+
+### 测试与后续配置
+
+在 `cloud/feedback` 使用 Node.js 22.19 或更新版本运行 `npm ci`、`npm test` 和 `npm run check`。测试使用隔离的本地 Workerd、SQLite 状态与 GitHub 替身，构建检查为 dry run。受控测试不向公开 Issue 发评论。 [SQLite Durable Objects](https://developers.cloudflare.com/durable-objects/get-started/)
+
+以后部署时，复用 Fittee 专用 GitHub App。安装范围仅为 `Flo-Ari/fittee`，权限为 Issues 读写及 GitHub 的 Metadata 读取。Worker 配置 `FEEDBACK_ORIGIN`、`GITHUB_APP_ID`、`GITHUB_INSTALLATION_ID`，并以 Secret 注入 PKCS#8 格式的 `GITHUB_APP_PRIVATE_KEY`。`npm run verify-installation -- <公开 App ID 或 Client ID> <本地私钥或受保护 secrets 文件>` 可核验范围并输出数字 `App ID` 和 `Installation ID`（也兼容通过 `GITHUB_APP_ID` 及可选 `GITHUB_INSTALLATION_ID` 环境变量运行）。 [GitHub App 安装令牌](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app) · [Cloudflare Worker Secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
+
+`FEEDBACK_ENABLED` 默认为关闭。以后单独批准上线时，先核验安装范围，再启用该开关。仅用 `GET /healthz` 核对公开入口和必填配置。当前工作无需配置任何生产凭据。

@@ -5,6 +5,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PointF;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
@@ -35,8 +36,6 @@ final class WeightAnalysis {
             ui.note(card, "记录体重后查看趋势。");
             return;
         }
-        var latest = entries.get(entries.size() - 1);
-        ui.note(card, "最近记录 · " + latest.date() + " · " + Ui.number(latest.kg()) + " kg");
         card.addView(new Chart(context, entries), new LinearLayout.LayoutParams(-1, ui.dp(164)));
         card.addView(ui.text("自然月增减", 15, ui.ink, true));
         ui.note(card, "（月末次 − 月首次）÷ 月首次 × 100%");
@@ -85,18 +84,29 @@ final class WeightAnalysis {
         private final List<WeightHistory.Entry> entries;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();
+        private final PointF plotted = new PointF();
+        private final PointF extreme = new PointF();
+        private final WeightHistory.Highlights highlights;
         private final double min;
         private final double max;
 
         Chart(Context context, List<WeightHistory.Entry> entries) {
             super(context);
             this.entries = entries;
-            var statistics = entries.stream().mapToDouble(WeightHistory.Entry::kg).summaryStatistics();
-            double padding = Math.max(.5, (statistics.getMax() - statistics.getMin()) * .08);
-            min = Math.max(0, statistics.getMin() - padding);
-            max = statistics.getMax() + padding;
+            highlights = WeightHistory.highlights(entries);
+            double lowest = entries.get(highlights.lowest()).kg();
+            double highest = entries.get(highlights.highest()).kg();
+            double padding = Math.max(.5, (highest - lowest) * .08);
+            min = Math.max(0, lowest - padding);
+            max = highest + padding;
             setContentDescription("体重折线图（kg），" + entries.size() + " 条记录，"
-                    + entries.get(0).date() + " 至 " + entries.get(entries.size() - 1).date());
+                    + entries.get(0).date() + " 至 " + entries.get(highlights.latest()).date()
+                    + "，最高 " + value(highlights.highest()) + "，最低 " + value(highlights.lowest())
+                    + "，最新 " + value(highlights.latest()));
+        }
+
+        private String value(int index) {
+            return Ui.number(entries.get(index).kg());
         }
 
         @Override protected void onDraw(Canvas canvas) {
@@ -104,10 +114,10 @@ final class WeightAnalysis {
             String low = Ui.number(min);
             String high = Ui.number(max);
             float left = Math.max(paint.measureText(low), paint.measureText(high)) + ui.dp(9);
-            float right = getWidth() - ui.dp(4);
+            float right = getWidth() - ui.dp(5);
             if (right <= left) return;
-            float top = ui.dp(17);
-            float bottom = getHeight() - ui.dp(28);
+            float top = ui.dp(29);
+            float bottom = getHeight() - ui.dp(53);
             paint.setColor(ui.line);
             paint.setStrokeWidth(ui.dp(1));
             canvas.drawLine(left, top, right, top, paint);
@@ -119,32 +129,92 @@ final class WeightAnalysis {
             paint.setColor(ui.muted);
             canvas.drawText(high, 0, top + ui.dp(4), paint);
             canvas.drawText(low, 0, bottom + ui.dp(4), paint);
+            canvas.drawText("kg", 0, ui.dp(14), paint);
             String firstLabel = first.toString();
-            float labelY = bottom + ui.dp(17);
+            float labelY = getHeight() - ui.dp(10);
             if (days == 0) {
                 canvas.drawText(firstLabel, (left + right - paint.measureText(firstLabel)) / 2, labelY, paint);
             } else {
                 String lastLabel = last.toString();
-                canvas.drawText(firstLabel, left, labelY, paint);
-                canvas.drawText(lastLabel, Math.max(left + paint.measureText(firstLabel) + ui.dp(4),
-                        right - paint.measureText(lastLabel)), labelY, paint);
+                float lastX = right - paint.measureText(lastLabel);
+                if (left + paint.measureText(firstLabel) + ui.dp(4) <= lastX) {
+                    canvas.drawText(firstLabel, left, labelY, paint);
+                }
+                canvas.drawText(lastLabel, Math.max(0, lastX), labelY, paint);
             }
 
             path.rewind();
             paint.setColor(weightColor);
             for (int index = 0; index < entries.size(); index++) {
-                var entry = entries.get(index);
-                float x = days == 0 ? (left + right) / 2 : left
-                        + (right - left) * (entry.date().toEpochDay() - first.toEpochDay()) / days;
-                float y = bottom - (float) ((entry.kg() - min) / (max - min)) * (bottom - top);
-                if (index == 0) path.moveTo(x, y);
-                else path.lineTo(x, y);
-                if (entries.size() <= 60 || index == entries.size() - 1) canvas.drawCircle(x, y, ui.dp(3), paint);
+                position(plotted, index, days, left, top, right, bottom);
+                if (index == 0) path.moveTo(plotted.x, plotted.y);
+                else path.lineTo(plotted.x, plotted.y);
+                if (entries.size() <= 60) canvas.drawCircle(plotted.x, plotted.y, ui.dp(3), paint);
             }
             paint.setStrokeWidth(ui.dp(2));
             paint.setStyle(Paint.Style.STROKE);
             canvas.drawPath(path, paint);
             paint.setStyle(Paint.Style.FILL);
+            paint.setTextSize(ui.dp(12));
+            var metrics = paint.getFontMetrics();
+            float height = metrics.descent - metrics.ascent + ui.dp(4);
+            float gap = ui.dp(5);
+            for (int index : highlights.points()) {
+                position(plotted, index, days, left, top, right, bottom);
+                float labelTop;
+                float avoidX = Float.NaN;
+                if (highlights.highest() != highlights.lowest() && index == highlights.highest()) {
+                    labelTop = top - gap - height;
+                } else if (highlights.highest() != highlights.lowest() && index == highlights.lowest()) {
+                    labelTop = bottom + gap;
+                } else {
+                    // Keep the latest label inside the plot while the extremes own the outer rows.
+                    float above = plotted.y - gap - height;
+                    boolean abovePoint = above >= top;
+                    labelTop = abovePoint ? above : plotted.y + gap;
+                    if (highlights.highest() != highlights.lowest()) {
+                        position(extreme, abovePoint ? highlights.highest() : highlights.lowest(),
+                                days, left, top, right, bottom);
+                        // A nearby extreme's leader can cross the latest label's row.
+                        if (abovePoint ? extreme.y >= labelTop : extreme.y <= labelTop + height) {
+                            avoidX = extreme.x;
+                        }
+                    }
+                }
+                drawLabel(canvas, plotted, labelTop, height, metrics.ascent, value(index), left, right, avoidX);
+            }
+        }
+
+        private void position(PointF point, int index, long days, float left, float top, float right, float bottom) {
+            var entry = entries.get(index);
+            float x = days == 0 ? (left + right) / 2 : left
+                    + (right - left) * (entry.date().toEpochDay() - entries.get(0).date().toEpochDay()) / days;
+            float y = bottom - (float) ((entry.kg() - min) / (max - min)) * (bottom - top);
+            point.set(x, y);
+        }
+
+        private void drawLabel(Canvas canvas, PointF point, float y, float height,
+                               float ascent, String value, float left, float right, float avoidX) {
+            float inset = ui.dp(4);
+            float width = paint.measureText(value) + 2 * inset;
+            if (width > right - left) return;
+            float x = Math.max(left, Math.min(point.x - width / 2, right - width));
+            float clearance = ui.dp(7);
+            if (avoidX >= x - clearance && avoidX <= x + width + clearance) {
+                float before = avoidX - clearance - width;
+                float after = avoidX + clearance;
+                if (before >= left && (after + width > right || x - before <= after - x)) x = before;
+                else if (after + width <= right) x = after;
+            }
+            float anchor = Math.max(x + inset, Math.min(point.x, x + width - inset));
+            paint.setColor(weightColor);
+            paint.setStrokeWidth(ui.dp(1));
+            canvas.drawLine(point.x, point.y, anchor, y > point.y ? y : y + height, paint);
+            canvas.drawCircle(point.x, point.y, ui.dp(3), paint);
+            paint.setColor(ui.surface);
+            canvas.drawRoundRect(x, y, x + width, y + height, inset, inset, paint);
+            paint.setColor(ui.ink);
+            canvas.drawText(value, x + inset, y + ui.dp(2) - ascent, paint);
         }
     }
 }

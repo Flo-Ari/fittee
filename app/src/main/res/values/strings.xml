@@ -2,6 +2,9 @@
 <resources>
     <string name="food_estimate">约 %1$s kcal</string>
     <string name="resting_estimate">约 %1$s kcal/天</string>
+    <string name="training_timing_action">计时</string>
+    <string name="training_timing">训练计时</string>
+    <string name="training_timing_save">保存计时</string>
     <string name="training_start_time">开始时间 %1$s</string>
     <string name="update_download_progress">正在下载… %1$d%%</string>
     <item name="own_horizontal_gesture" type="id" />
