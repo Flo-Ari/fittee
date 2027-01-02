@@ -823,18 +823,43 @@ impl Fittee {
     }
 
     fn dock(&mut self, ui: &mut Ui) {
-        let item = (ui.available_width() / 4.0 - 8.0).max(36.0);
+        let size = ((ui.available_width() - 3.0 * ui.spacing().item_spacing.x) / 4.0).max(1.0);
         ui.horizontal(|ui| {
             for (index, tab) in Tab::ALL.into_iter().enumerate() {
                 let icon = ["▦", "◇", "◉", "⚙"][index];
-                if ui
-                    .add_sized(
-                        [item, 46.0],
-                        Button::new(format!("{icon}\n{}", tab.title()))
-                            .selected(self.nav.tab == tab),
+                let (tile, hit) = ui.allocate_exact_size(vec2(size, 46.0), Sense::click());
+                let fill = if self.nav.tab == tab || hit.hovered() {
+                    ui.visuals().selection.bg_fill
+                } else {
+                    ui.visuals().widgets.inactive.weak_bg_fill
+                };
+                let painter = ui.painter_at(tile);
+                let caption = egui::FontId::proportional(((size - 5.0) / 2.0).clamp(8.0, 14.0));
+                let color = ui.visuals().text_color();
+                painter.rect_filled(tile, CornerRadius::same(12), fill);
+                painter.text(
+                    pos2(tile.center().x, tile.top() + 13.0),
+                    egui::Align2::CENTER_CENTER,
+                    icon,
+                    egui::FontId::proportional(14.0),
+                    color,
+                );
+                painter.text(
+                    pos2(tile.center().x, tile.top() + 31.0),
+                    egui::Align2::CENTER_CENTER,
+                    tab.title(),
+                    caption,
+                    color,
+                );
+                hit.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::SelectableLabel,
+                        true,
+                        self.nav.tab == tab,
+                        tab.title(),
                     )
-                    .clicked()
-                {
+                });
+                if hit.clicked() {
                     self.switch(tab);
                 }
             }

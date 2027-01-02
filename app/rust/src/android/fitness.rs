@@ -131,7 +131,7 @@ impl Fittee {
     }
 
     pub(super) fn fitness_sections(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for (section, name) in [
                 (FitnessSection::Train, "训练"),
                 (FitnessSection::Records, "记录"),
@@ -760,7 +760,7 @@ impl Fittee {
         }
         let visible = (ctx.content_rect().height() - top - bottom - 26.0).max(60.0);
         let modal = modal.show(ctx, |ui| {
-            ui.set_width((ctx.content_rect().width() - 48.0).clamp(190.0, 460.0));
+            ui.set_width((ctx.content_rect().width() - 34.0).clamp(100.0, 460.0));
             ui.set_max_height(visible);
             ScrollArea::vertical()
                 .id_salt("dialog-scroll")
