@@ -9,14 +9,14 @@ import android.widget.TextView;
 
 final class FeedbackPage {
     private static final String HINT = "请编辑您使用本应用的意见和建议，我会尽快更新";
-    private final MainActivity app;
+    private final LegacyActivity app;
     private final Ui ui;
     private final Feedback feedback;
     private EditText editor;
     private TextView send;
     private TextView status;
 
-    FeedbackPage(MainActivity app, Ui ui, Feedback feedback) {
+    FeedbackPage(LegacyActivity app, Ui ui, Feedback feedback) {
         this.app = app;
         this.ui = ui;
         this.feedback = feedback;

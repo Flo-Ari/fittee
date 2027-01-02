@@ -8,9 +8,10 @@ Fittee 是一款简体中文 Android 应用，面向力量训练记录、体重�
 
 - 底部标签可点按，也可横向拖动切换。月历、横向筛选条、图表和系统边缘手势由各自的控件处理。
 - 在「日历」选中日期后可编辑体重、查看该日训练。体重趋势图标注最高、最低和最新记录的数值，每个有记录的自然月按「末次减首次，再除以首次」显示增减百分比。一个月只有一条记录时显示数据不足。训练部位会按训练日期汇总。调整复选框会保存整组手动值，点击「恢复自动」可再次按训练记录汇总。
-- 在「健身 → 训练」点动作卡直接填写正式组。顶部时钟旁的「计时」可设置整次训练的日期和开始、结束时间，也可开始「新一次训练」。日期默认今天，开始和结束时间默认当前时间。结束时间早于开始时间时显示为次日，训练归入开始日期。同次训练的各动作共用时间。录入窗口底部可收藏动作。打开历史训练可修改日期、时间和正式组，也可继续录入该次训练。
+- 在「健身 → 训练」点动作卡填写正式组。成功保存后，该卡片会以默认值开始下一条记录。健身标题行右侧的「计时」可设置整次训练的日期和开始、结束时间，也可开始「新一次训练」。结束时间早于开始时间时显示为次日，训练归入开始日期。同次训练的各动作共用时间。打开历史训练可修改日期、时间和正式组，也可继续录入该次训练。
+- 「健身 → 记录」列出逐条保存的训练记录。确认删除后，日历和分析会更新。同日及同次训练的其他记录仍可查看。
 - 「健身 → 分析」显示已有记录的动作。并列最重组取次数最高的一组，自重动作分别统计无负重次数和最重外加重量。计时动作取单组最长时间，爬坡按同一坡度和速度取每次训练的最长时间，以分钟绘图。
-- 在「热量」按类别查看食物、基础代谢、力量训练及有氧项目。食物支持搜索、收藏、按份数或克数换算。拍照时先预览，点击「确认发送」后才向配置的服务发送照片。识别结果提供名称，热量取自选中的本地参考条目。
+- 在「热量」按类别查看食物、基础代谢、力量训练及有氧项目。「至底」和「至顶」在当前筛选结果中跳转。食物支持搜索、收藏、按份数或克数换算。拍照时先预览，点击「确认发送」后才向配置的服务发送照片。识别结果提供名称，热量取自选中的本地参考条目。
 - 在「设置 → 数据」使用「导出」或「导入」来保存或选择本地文件，也可对已安装的 Google Drive、OneDrive 使用「上传」或「下载」。从文件或云盘恢复数据前可预览记录和收藏。确认后先保存本机快照，再整体替换数据。
 - 在「设置 → 偏好」直接选择浅色、深色或跟随系统，也可选择每周从星期一或星期日开始。
 - 在「设置 → 应用」查看当前版本、检查和下载更新，管理或安装已缓存的更新。应用启动会自动检查。安装包通过完整性、应用标识、版本及签名校验后，交由 Android 系统确认。
@@ -18,7 +19,7 @@ Fittee 是一款简体中文 Android 应用，面向力量训练记录、体重�
 
 ### 旧记录迁移
 
-现有安装和版本 1、2 的文件备份会保留原训练会话、日期和正式组。卧推、下压保留原动作 ID 并更新名称。曾记录的高位下拉、引体向上、肩推保留原动作 ID 和独立趋势，只在历史与分析显示。旧「手臂」在日历保留为「手臂（旧记录）」。若 Android 交回有未完成训练的旧活动状态，Fittee 将其中已录入的正式组保存一次。旧版已有手选部位的日期沿用整组手动值，其他日期自动按训练记录汇总。版本 3 的文件备份还会保存手动清空部位的状态，方便在另一处安装还原。
+v0.4.2 首次启动会在同一应用私有目录中读取旧数据，校验后写入新版文件。旧文件保留供恢复。旧版安装和格式 1–3 的文件备份会保留原训练会话、日期、正式组及已有收藏。如果 Android 恢复了兼容的旧训练草稿，其中已填写的正式组会保存一次。新版格式 4 为每条训练记录保存独立编号，同一次训练可保存同一动作的多条记录。曾记录的高位下拉、引体向上、肩推保留原动作 ID 和独立趋势。旧「手臂」在日历保留为「手臂（旧记录）」。旧版已有手选部位的日期沿用整组手动值，其他日期自动按训练记录汇总。格式 3 与 4 的备份也保存手动清空部位的状态。
 
 ## 食物数据与拍照接口
 
@@ -40,9 +41,11 @@ Fittee 是一款简体中文 Android 应用，面向力量训练记录、体重�
 
 ## 构建
 
-使用 JDK 17 或 21、Android SDK Platform 35、Build Tools 35.0.0 与仓库自带的 Gradle Wrapper。
+使用 JDK 17 或 21、Android SDK Platform 35、Build Tools 35.0.0、NDK 27.3.13750724 和 Rust 1.101.0。也可以通过 `ANDROID_NDK_HOME` 指定该 NDK。正式包包含四种 Android ABI。
 
 ```sh
+rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+cargo test --locked --manifest-path app/rust/Cargo.toml
 ./gradlew :app:assembleDebug :app:assembleRelease :app:lintDebug :app:testDebugUnitTest
 ```
 
@@ -50,7 +53,7 @@ Fittee 是一款简体中文 Android 应用，面向力量训练记录、体重�
 
 ```sh
 python3 tools/prepare_android_update.py app/build/outputs/apk/release/app-release.apk \
-  v0.4.1 out/android --build-tools "$ANDROID_HOME/build-tools/35.0.0"
+  v0.4.2 out/android --build-tools "$ANDROID_HOME/build-tools/35.0.0"
 ```
 
 附件包括 `fittee.apk`、`android-update.json` 和 `SHA256SUMS`。面向用户的 APK 通过 `Flo-Ari/fittee` 的 GitHub Releases 发布。应用读取最新 Release 的清单，核对标签、应用标识、APK 大小、SHA-256、版本和签名证书，再交由系统安装界面确认安装。
@@ -65,14 +68,14 @@ python3 tools/prepare_android_update.py app/build/outputs/apk/release/app-releas
 
 用户在「设置 → 反馈」编辑并主动发送，无需 GitHub 账号或登录。客户端经 `POST /v1/apps/fittee/feedback` 只提交 UTF-8 原文和 `Idempotency-Key`。评论由 Fittee 专用 GitHub App 发到公开的 [Flo-Ari/fittee Issue #5](https://github.com/Flo-Ari/fittee/issues/5)，App 凭据只保存在 Worker 服务端。
 
-正式构建使用仓库变量 `FITTEE_FEEDBACK_ORIGIN` 的值 `https://fittee-issue-feedback.ari3473335390.workers.dev`。未配置地址时，应用仍可编辑和保存本机草稿，点击发送会显示服务暂未开通。新 Worker 默认关闭，公开引导页和已发布 APK 保持原样。
+正式构建使用仓库变量 `FITTEE_FEEDBACK_ORIGIN` 的值 `https://fittee-issue-feedback.ari3473335390.workers.dev`。未配置地址时，应用仍可编辑和保存本机草稿，点击发送会显示服务暂未开通。
 
 App 在发送前持久保存编号和草稿，收到匹配的成功回执后才清除草稿。发送结果不明时，重试沿用原编号和原文。Worker 在同一 SQLite 事务内保留正文摘要、编号和发送额度。GitHub 可能已写入但回执不明时，同编号保持待确认，避免重复评论。正文上限为 16 KiB，JSON 请求体上限为 100,000 字节。边缘对每个来源 IP 每分钟限 12 个请求，Durable Object 全局每分钟最多接受 12 次发送尝试，按 UTC 日最多 60 次。接口允许无账号发送，这些限制用于降低滥用。
 
 ### 测试与后续配置
 
-在 `cloud/feedback` 使用 Node.js 22.19 或更新版本运行 `npm ci`、`npm test` 和 `npm run check`。测试使用隔离的本地 Workerd、SQLite 状态与 GitHub 替身，构建检查为 dry run。受控测试不向公开 Issue 发评论。 [SQLite Durable Objects](https://developers.cloudflare.com/durable-objects/get-started/)
+在 `cloud/feedback` 使用 Rust 1.101.0、`wasm32-unknown-unknown`、`wasm-bindgen-cli 0.2.132` 和 Node.js 22.19 或更新版本运行 `npm ci`、`npm test` 和 `npm run check`。测试使用隔离的本地 Workerd、SQLite 状态与 GitHub 替身，构建检查为 dry run。 [SQLite Durable Objects](https://developers.cloudflare.com/durable-objects/get-started/)
 
 以后部署时，复用 Fittee 专用 GitHub App。安装范围仅为 `Flo-Ari/fittee`，权限为 Issues 读写及 GitHub 的 Metadata 读取。Worker 配置 `FEEDBACK_ORIGIN`、`GITHUB_APP_ID`、`GITHUB_INSTALLATION_ID`，并以 Secret 注入 PKCS#8 格式的 `GITHUB_APP_PRIVATE_KEY`。`npm run verify-installation -- <公开 App ID 或 Client ID> <本地私钥或受保护 secrets 文件>` 可核验范围并输出数字 `App ID` 和 `Installation ID`（也兼容通过 `GITHUB_APP_ID` 及可选 `GITHUB_INSTALLATION_ID` 环境变量运行）。 [GitHub App 安装令牌](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app) · [Cloudflare Worker Secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
 
-`FEEDBACK_ENABLED` 默认为关闭。以后单独批准上线时，先核验安装范围，再启用该开关。仅用 `GET /healthz` 核对公开入口和必填配置。当前工作无需配置任何生产凭据。
+`FEEDBACK_ENABLED` 默认为关闭。更新既有部署时，先记录当前 Worker 版本，再运行 `npm run build` 和 `wrangler deploy --keep-vars`，保留原有变量和 Secret。仅用 `GET /healthz` 验证生产入口，写入测试使用本地替身。

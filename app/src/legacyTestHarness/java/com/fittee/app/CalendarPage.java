@@ -26,7 +26,7 @@ final class CalendarPage {
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.CHINA);
     private static final int LIGHT_PART = 0xfff7cfe4;
     private static final Backup.Day EMPTY = new Backup.Day(null, Set.of());
-    private final MainActivity app;
+    private final LegacyActivity app;
     private final Ui ui;
     private final int weightColor;
     private final int partColor;
@@ -34,7 +34,7 @@ final class CalendarPage {
     private LocalDate selected;
     private YearMonth month;
 
-    CalendarPage(MainActivity app, Ui ui, Bundle state) {
+    CalendarPage(LegacyActivity app, Ui ui, Bundle state) {
         this.app = app;
         this.ui = ui;
         weightColor = ui.dark ? 0xffa1ccfa : 0xff194e81;
@@ -298,7 +298,7 @@ final class CalendarPage {
             row.addView(header);
             ui.clickGlass(row, LiquidGlass.Tier.CARD, 20, true, () -> {
                 app.resetSecondaryScroll("session/" + session.id());
-                app.training.session(session, app.returnTo(MainActivity.Tab.CALENDAR, "calendar", this::show));
+                app.training.session(session, app.returnTo(LegacyActivity.Tab.CALENDAR, "calendar", this::show));
             });
             ui.addCard(body, row);
         }

@@ -26,8 +26,8 @@ android {
         applicationId 'com.fittee.app'
         minSdk 30
         targetSdk 35
-        versionCode 8
-        versionName '0.4.1'
+        versionCode 9
+        versionName '0.4.2'
         testInstrumentationRunner 'com.fittee.app.DeviceChecks'
         resValue 'string', 'feedback_origin', feedbackOrigin
     }
@@ -49,6 +49,80 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets {
+        debug.java.srcDir 'src/legacyTestHarness/java'
+    }
+}
+
+def androidRustTargets = [
+    'arm64-v8a': ['aarch64-linux-android', 'aarch64-linux-android'],
+    'armeabi-v7a': ['armv7-linux-androideabi', 'armv7a-linux-androideabi'],
+    'x86': ['i686-linux-android', 'i686-linux-android'],
+    'x86_64': ['x86_64-linux-android', 'x86_64-linux-android'],
+]
+def rustNdkVersion = '27.3.13750724'
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def taskName = "buildRust${variant.name.capitalize()}"
+        def abis = (variant.buildType == 'debug' && System.getenv('FITTEE_ANDROID_ABIS'))
+            ? System.getenv('FITTEE_ANDROID_ABIS').split(',').toList() : androidRustTargets.keySet().toList()
+        if (!abis.every { androidRustTargets.containsKey(it) }) {
+            throw new GradleException('Unsupported Fittee Android ABI.')
+        }
+        def task = tasks.register(taskName, BuildRust) {
+            sourceDir.set(layout.projectDirectory.dir('rust'))
+            inputs.files(fileTree('rust') { include 'Cargo.toml', 'Cargo.lock', 'src/**' },
+                layout.projectDirectory.file('src/main/assets/foods.tsv'))
+            destination.set(layout.buildDirectory.dir("generated/rust/${variant.name}"))
+            targets.set(abis.collectEntries { [(it): androidRustTargets[it].join(' ')] })
+            ndkPath.set(providers.environmentVariable('ANDROID_NDK_HOME').orElse(
+                sdkComponents.sdkDirectory.map { new File(it.asFile, "ndk/${rustNdkVersion}").absolutePath }))
+            profileName.set(variant.buildType == 'release' ? 'release' : 'debug')
+        }
+        variant.sources.jniLibs.addGeneratedSourceDirectory(task, BuildRust::getDestination)
+    }
+}
+
+abstract class BuildRust extends DefaultTask {
+    @Internal
+    abstract DirectoryProperty getSourceDir()
+    @OutputDirectory abstract DirectoryProperty getDestination()
+    @Input abstract MapProperty<String, String> getTargets()
+    @Input abstract Property<String> getNdkPath()
+    @Input abstract Property<String> getProfileName()
+    @Inject abstract org.gradle.process.ExecOperations getRunner()
+    @Inject abstract org.gradle.api.file.FileSystemOperations getFiles()
+
+    @TaskAction
+    void compile() {
+        def prebuilt = new File(ndkPath.get(), 'toolchains/llvm/prebuilt')
+        def compilerBin = prebuilt.listFiles()?.find { new File(it, 'bin/llvm-ar').canExecute() }?.toPath()?.resolve('bin')
+        if (compilerBin == null) throw new GradleException("Install Android NDK or set ANDROID_NDK_HOME.")
+        files.delete { delete destination.get().asFile }
+        File cargoOutput = new File(temporaryDir, 'cargo')
+        targets.get().each { abi, pair ->
+            def (target, prefix) = pair.split(' ')
+            def clang = compilerBin.resolve("${prefix}30-clang")
+            def upper = target.toUpperCase(Locale.ROOT).replace('-', '_')
+            def suffix = target.replace('-', '_')
+            runner.exec {
+                workingDir sourceDir.get().asFile
+                environment "CARGO_TARGET_${upper}_LINKER", clang.toString()
+                environment "CC_${suffix}", clang.toString()
+                environment "CXX_${suffix}", compilerBin.resolve("${prefix}30-clang++").toString()
+                environment "AR_${suffix}", compilerBin.resolve('llvm-ar').toString()
+                environment 'CARGO_TARGET_DIR', cargoOutput
+                environment "CARGO_TARGET_${upper}_RUSTFLAGS", '-C link-arg=-Wl,-z,max-page-size=16384'
+                commandLine 'cargo', 'build', '--locked', '--target', target
+                if (profileName.get() == 'release') args '--release'
+            }
+            File targetDir = destination.dir(abi).get().asFile
+            targetDir.mkdirs()
+            java.nio.file.Files.copy(new File(cargoOutput, "${target}/${profileName.get()}/libfittee.so").toPath(),
+                new File(targetDir, 'libfittee.so').toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
     }
 }
 

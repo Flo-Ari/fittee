@@ -15,13 +15,13 @@ import android.widget.ScrollView;
 
 @SuppressLint("ViewConstructor") // The pager is created in code with its tab host.
 final class TabPager extends FrameLayout {
-    private final MainActivity app;
+    private final LegacyActivity app;
     private final int slop;
     private final int edge;
     private final int flingSpeed;
     private View current;
     private ViewGroup neighbor;
-    private MainActivity.Tab target;
+    private LegacyActivity.Tab target;
     private VelocityTracker velocity;
     private ValueAnimator settle;
     private float downX;
@@ -34,7 +34,7 @@ final class TabPager extends FrameLayout {
     private boolean dragging;
     private Runnable afterGesture;
 
-    TabPager(MainActivity app, Ui ui) {
+    TabPager(LegacyActivity app, Ui ui) {
         super(app);
         this.app = app;
         slop = ViewConfiguration.get(app).getScaledTouchSlop();
@@ -99,7 +99,7 @@ final class TabPager extends FrameLayout {
 
     int scrollY() {
         if (current instanceof ViewGroup screen && screen.getChildAt(1) instanceof ScrollView scroll) {
-            if (scroll instanceof MainActivity.RestoringScrollView restoring) return restoring.scrollPosition();
+            if (scroll instanceof LegacyActivity.RestoringScrollView restoring) return restoring.scrollPosition();
             return scroll.getScrollY();
         }
         return 0;
@@ -107,7 +107,7 @@ final class TabPager extends FrameLayout {
 
     void restoreScroll(int y) {
         if (current instanceof ViewGroup screen && screen.getChildAt(1) instanceof ScrollView scroll) {
-            if (scroll instanceof MainActivity.RestoringScrollView restoring) {
+            if (scroll instanceof LegacyActivity.RestoringScrollView restoring) {
                 restoring.restoreScrollY(y);
             } else {
                 scroll.post(() -> scroll.scrollTo(0, Math.max(0, y)));
@@ -190,7 +190,7 @@ final class TabPager extends FrameLayout {
             direction = nextDirection;
             if (neighbor != null) removeView(neighbor);
             neighbor = null;
-            MainActivity.Tab[] tabs = MainActivity.Tab.values();
+            LegacyActivity.Tab[] tabs = LegacyActivity.Tab.values();
             int index = app.tab.ordinal() + direction;
             target = index >= 0 && index < tabs.length ? tabs[index] : null;
             if (target != null) {
@@ -216,7 +216,7 @@ final class TabPager extends FrameLayout {
 
     private void finish(boolean commit) {
         dragging = false;
-        MainActivity.Tab next = commit ? target : null;
+        LegacyActivity.Tab next = commit ? target : null;
         settle = ValueAnimator.ofFloat(offset, commit ? -direction * getWidth() : 0);
         settle.setDuration(180);
         settle.setInterpolator(new DecelerateInterpolator());

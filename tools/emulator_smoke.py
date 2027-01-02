@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise Fittee's main UI on a dedicated, freshly installed Android emulator."""
+"""Run the legacy Fittee UI regression suite on a dedicated Android emulator."""
 
 import argparse
 from datetime import date, timedelta
@@ -12,9 +12,10 @@ import xml.etree.ElementTree as ET
 
 
 class Device:
-    def __init__(self, adb, serial, output):
+    def __init__(self, adb, serial, output, activity):
         self.command = [adb, "-s", serial]
         self.output = output
+        self.activity = f"com.fittee.app/{activity}"
 
     def call(self, *args):
         return subprocess.check_output([*self.command, *args], text=True).strip()
@@ -93,7 +94,7 @@ class Device:
 
     def restart(self):
         self.call("shell", "am", "force-stop", "com.fittee.app")
-        self.call("shell", "am", "start", "-W", "-n", "com.fittee.app/.MainActivity")
+        self.call("shell", "am", "start", "-W", "-n", self.activity)
 
     def see_selected(self, label):
         for _ in range(3):
@@ -117,10 +118,11 @@ def main():
     parser.add_argument("serial")
     parser.add_argument("output", type=Path)
     parser.add_argument("--adb", default="adb")
+    parser.add_argument("--activity", default=".LegacyActivity", choices=[".LegacyActivity", ".MainActivity"])
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    device = Device(args.adb, args.serial, args.output)
-    device.call("shell", "am", "start", "-W", "-n", "com.fittee.app/.MainActivity")
+    device = Device(args.adb, args.serial, args.output, args.activity)
+    device.call("shell", "am", "start", "-W", "-n", device.activity)
 
     earlier = date.fromisoformat(device.call("shell", "date", "+%F")).replace(day=1) - timedelta(days=2)
     device.tap("上个月")

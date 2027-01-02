@@ -16,7 +16,11 @@
         android:label="Fittee"
         android:theme="@style/Theme.Fittee"
         android:usesCleartextTraffic="false">
-        <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="stateHidden|adjustResize">
+        <activity android:name=".MainActivity" android:exported="true"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode|fontScale|density"
+            android:enableOnBackInvokedCallback="false"
+            android:windowSoftInputMode="stateHidden|adjustResize">
+            <meta-data android:name="android.app.lib_name" android:value="fittee" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

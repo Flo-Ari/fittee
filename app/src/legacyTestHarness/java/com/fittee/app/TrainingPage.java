@@ -34,7 +34,7 @@ final class TrainingPage {
     private static final int MAX_SETS = 200;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
 
-    private final MainActivity app;
+    private final LegacyActivity app;
     private final Ui ui;
     private LocalDate selectedDate;
     private LocalTime selectedStart;
@@ -47,7 +47,7 @@ final class TrainingPage {
     private Bundle oldState;
     AlertDialog activeDialog;
 
-    TrainingPage(MainActivity app, Ui ui, Bundle state) {
+    TrainingPage(LegacyActivity app, Ui ui, Bundle state) {
         this.app = app;
         this.ui = ui;
         if (state == null) return;
@@ -115,16 +115,16 @@ final class TrainingPage {
         String prefix = "exercise/";
         if (page.startsWith(prefix)) {
             history(Training.Exercise.valueOf(page.substring(prefix.length())),
-                    app.returnTo(MainActivity.Tab.TRAINING, "analysis", this::library));
+                    app.returnTo(LegacyActivity.Tab.TRAINING, "analysis", this::library));
         } else if (page.startsWith("session/") && historyExercise != null && analysis) {
             Training.Exercise exercise = historyExercise;
-            Runnable back = app.returnTo(MainActivity.Tab.TRAINING, "analysis", this::library);
+            Runnable back = app.returnTo(LegacyActivity.Tab.TRAINING, "analysis", this::library);
             history(exercise, back);
-            resumeSession(page, MainActivity.Tab.TRAINING, "exercise/" + exercise.name(), () -> history(exercise, back));
+            resumeSession(page, LegacyActivity.Tab.TRAINING, "exercise/" + exercise.name(), () -> history(exercise, back));
         }
     }
 
-    void resumeSession(String page, MainActivity.Tab tab, String origin, Runnable showOrigin) {
+    void resumeSession(String page, LegacyActivity.Tab tab, String origin, Runnable showOrigin) {
         String prefix = "session/";
         if (page == null || !page.startsWith(prefix)) return;
         Training.Session session = findSession(page.substring(prefix.length()));
@@ -681,7 +681,7 @@ final class TrainingPage {
             LinearLayout card = ui.card();
             TextView title = ui.chip(exercise.label + " ›", false, () -> {
                 app.resetSecondaryScroll("exercise/" + exercise.name());
-                history(exercise, app.returnTo(MainActivity.Tab.TRAINING, "analysis", this::library));
+                history(exercise, app.returnTo(LegacyActivity.Tab.TRAINING, "analysis", this::library));
             });
             title.setGravity(Gravity.CENTER_VERTICAL);
             card.addView(title);
@@ -706,7 +706,7 @@ final class TrainingPage {
                 addSets(card, point.log());
                 ui.clickGlass(card, LiquidGlass.Tier.CARD, 20, true, () -> {
                     app.resetSecondaryScroll("session/" + point.session().id());
-                    session(point.session(), app.returnTo(MainActivity.Tab.TRAINING, id,
+                    session(point.session(), app.returnTo(LegacyActivity.Tab.TRAINING, id,
                             () -> history(exercise, back)));
                 });
                 ui.addCard(body, card);
@@ -750,7 +750,7 @@ final class TrainingPage {
                 resetSession();
                 sessionId = session.id();
                 analysis = false;
-                app.switchTab(MainActivity.Tab.TRAINING);
+                app.switchTab(LegacyActivity.Tab.TRAINING);
             }));
             ui.gap(body, 8);
             body.addView(ui.button("删除这次训练", ui.paper, ui.rust, () -> ui.showDialog(new AlertDialog.Builder(app)
