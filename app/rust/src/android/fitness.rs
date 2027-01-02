@@ -106,24 +106,31 @@ impl DraftRow {
 }
 
 impl Fittee {
+    fn exercise_texture(
+        &mut self,
+        ctx: &egui::Context,
+        exercise: Exercise,
+    ) -> Option<egui::TextureHandle> {
+        self.exercise_icons
+            .entry(exercise)
+            .or_insert_with(|| {
+                let id = exercise.info().id.to_ascii_lowercase();
+                let data = STANDARD
+                    .decode(self.platform.call("exercise-art", &id, ""))
+                    .ok()?;
+                if data.len() != 64 * 64 * 4 {
+                    return None;
+                }
+                let image = egui::ColorImage::from_rgba_unmultiplied([64, 64], &data);
+                Some(ctx.load_texture(id, image, egui::TextureOptions::LINEAR))
+            })
+            .clone()
+    }
+
     fn exercise_icon(&mut self, ui: &mut Ui, exercise: Exercise) {
-        let texture = self.exercise_icons.entry(exercise).or_insert_with(|| {
-            let id = exercise.info().id.to_ascii_lowercase();
-            let data = STANDARD
-                .decode(self.platform.call("exercise-art", &id, ""))
-                .ok()?;
-            if data.len() != 64 * 64 * 4 {
-                return None;
-            }
-            let image = egui::ColorImage::from_rgba_unmultiplied([64, 64], &data);
-            Some(
-                ui.ctx()
-                    .load_texture(id, image, egui::TextureOptions::LINEAR),
-            )
-        });
-        if let Some(texture) = texture {
+        if let Some(texture) = self.exercise_texture(ui.ctx(), exercise) {
             ui.add(
-                egui::Image::new(&*texture)
+                egui::Image::new(&texture)
                     .fit_to_exact_size(vec2(34.0, 34.0))
                     .tint(ui.visuals().text_color()),
             );
@@ -183,85 +190,101 @@ impl Fittee {
         });
         let favorites = self.data().favorites.exercises.clone();
         let filter = self.nav.exercise_filter.clone();
-        let mut shown = 0;
-        for exercise in EXERCISES.iter().filter(|exercise| {
-            !exercise.legacy
-                && match filter.as_str() {
-                    "全部" => true,
-                    "收藏" => favorites.contains(&exercise.exercise),
-                    label => exercise.parts.iter().any(|part| part.label() == label),
-                }
-        }) {
-            shown += 1;
-            let previous = self
-                .data()
-                .records()
-                .into_iter()
-                .rev()
-                .find(|(_, record)| record.exercise == exercise.exercise)
-                .map(|(session, record)| {
-                    format!(
-                        "{} · {}",
-                        session.date,
-                        record
-                            .sets
-                            .iter()
-                            .map(Set::label)
-                            .collect::<Vec<_>>()
-                            .join(" / ")
-                    )
-                });
-            card(ui, |ui| {
-                ui.horizontal(|ui| {
-                    self.exercise_icon(ui, exercise.exercise);
-                    if ui
-                        .add(
-                            Button::new(RichText::new(exercise.label).size(17.0).strong())
-                                .frame(false),
-                        )
-                        .clicked()
-                    {
-                        self.dialog = Some(Dialog::Training(exercise.exercise, None));
+        let exercises: Vec<_> = EXERCISES
+            .iter()
+            .filter(|exercise| {
+                !exercise.legacy
+                    && match filter.as_str() {
+                        "全部" => true,
+                        "收藏" => favorites.contains(&exercise.exercise),
+                        label => exercise.parts.iter().any(|part| part.label() == label),
                     }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui
-                            .button(if favorites.contains(&exercise.exercise) {
-                                "★"
-                            } else {
-                                "☆"
-                            })
-                            .clicked()
-                        {
-                            self.mutate(|data| {
-                                toggle(&mut data.favorites.exercises, exercise.exercise);
-                                Ok(())
-                            });
-                        }
-                    });
-                });
-                ui.weak(
-                    exercise
-                        .parts
-                        .iter()
-                        .map(|part| part.label())
-                        .collect::<Vec<_>>()
-                        .join("、"),
-                );
-                if let Some(previous) = previous {
-                    ui.weak(format!("最近　{previous}"));
-                }
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("录入正式组").clicked() {
-                        self.dialog = Some(Dialog::Training(exercise.exercise, None));
-                    }
-                    if ui.button("历史").clicked() {
-                        self.open(Page::Exercise(exercise.exercise));
-                    }
-                });
-            });
-        }
-        if shown == 0 {
+            })
+            .collect();
+        if exercises.is_empty() {
             ui.weak("此筛选下暂无动作");
+            return;
+        }
+        let available = ui.available_width();
+        let columns = if available >= 330.0 {
+            3
+        } else if available >= 205.0 {
+            2
+        } else {
+            1
+        };
+        let spacing = ui.spacing().item_spacing.x;
+        let width = (available - spacing * (columns - 1) as f32) / columns as f32;
+        for row in exercises.chunks(columns) {
+            ui.horizontal(|ui| {
+                for exercise in row {
+                    let (tile, hit) = ui.allocate_exact_size(vec2(width, 130.0), Sense::click());
+                    let visuals = ui.visuals();
+                    let color = visuals.text_color();
+                    let surface = if hit.hovered() {
+                        visuals.selection.bg_fill
+                    } else {
+                        visuals.window_fill()
+                    };
+                    let artist = ui.painter_at(tile);
+                    artist.rect_filled(tile, CornerRadius::same(18), surface);
+                    let well = egui::Rect::from_min_max(
+                        tile.min + vec2(7.0, 7.0),
+                        pos2(tile.right() - 7.0, tile.top() + 56.0),
+                    );
+                    artist.rect_filled(
+                        well,
+                        CornerRadius::same(11),
+                        visuals.widgets.inactive.weak_bg_fill,
+                    );
+                    if let Some(texture) = self.exercise_texture(ui.ctx(), exercise.exercise) {
+                        artist.image(
+                            texture.id(),
+                            egui::Rect::from_center_size(well.center(), vec2(34.0, 34.0)),
+                            egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                            color,
+                        );
+                    }
+                    if favorites.contains(&exercise.exercise) {
+                        artist.text(
+                            pos2(well.right() - 9.0, well.top() + 8.0),
+                            egui::Align2::CENTER_CENTER,
+                            "★",
+                            egui::FontId::proportional(11.0),
+                            color,
+                        );
+                    }
+                    let name = artist.layout(
+                        exercise.label.into(),
+                        egui::FontId::proportional(14.0),
+                        color,
+                        width - 12.0,
+                    );
+                    artist.galley(
+                        pos2(tile.center().x - name.size().x / 2.0, tile.top() + 62.0),
+                        name,
+                        color,
+                    );
+                    artist.text(
+                        pos2(tile.center().x, tile.top() + 110.0),
+                        egui::Align2::CENTER_CENTER,
+                        exercise
+                            .parts
+                            .iter()
+                            .map(|part| part.label())
+                            .collect::<Vec<_>>()
+                            .join("、"),
+                        egui::FontId::proportional(11.0),
+                        visuals.weak_text_color(),
+                    );
+                    hit.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, exercise.label)
+                    });
+                    if hit.clicked() {
+                        self.dialog = Some(Dialog::Training(exercise.exercise, None));
+                    }
+                }
+            });
         }
     }
 
@@ -559,6 +582,31 @@ impl Fittee {
     }
 
     fn training_dialog(&mut self, ui: &mut Ui, exercise: Exercise, record_id: Option<Uuid>) {
+        if record_id.is_none() {
+            if let Some((session, record)) = self
+                .data()
+                .records()
+                .into_iter()
+                .rev()
+                .find(|(_, record)| record.exercise == exercise)
+            {
+                ui.weak(format!(
+                    "最近训练　{} · {}",
+                    session.date,
+                    record
+                        .sets
+                        .iter()
+                        .map(Set::label)
+                        .collect::<Vec<_>>()
+                        .join(" / ")
+                ));
+            }
+            if ui.button("历史").clicked() {
+                self.dismiss();
+                self.open(Page::Exercise(exercise));
+                return;
+            }
+        }
         let kind = exercise.info().kind;
         let rows = if record_id.is_some() {
             &mut self.editing_sets

@@ -58,18 +58,45 @@ impl Fittee {
                                 (Some(_), true) | (None, false) => "•",
                                 (None, true) => "",
                             };
-                            let mut number =
-                                RichText::new(format!("{}\n{indicator}", date.day())).size(13.0);
-                            if date.month() != month.month() {
-                                number = number.color(ui.visuals().weak_text_color());
-                            }
-                            if ui
-                                .add_sized(
-                                    [width, 42.0],
-                                    Button::new(number).selected(date == self.nav.day),
+                            let (cell, hit) =
+                                ui.allocate_exact_size(vec2(width, 42.0), Sense::click());
+                            let current = date == self.nav.day;
+                            let visuals = ui.visuals();
+                            let fill = if current || hit.hovered() {
+                                visuals.selection.bg_fill
+                            } else {
+                                visuals.widgets.inactive.weak_bg_fill
+                            };
+                            let text = if date.month() == month.month() {
+                                visuals.text_color()
+                            } else {
+                                visuals.weak_text_color()
+                            };
+                            let painter = ui.painter_at(cell);
+                            painter.rect_filled(cell, CornerRadius::same(7), fill);
+                            painter.text(
+                                pos2(cell.center().x, cell.top() + 13.0),
+                                egui::Align2::CENTER_CENTER,
+                                date.day(),
+                                egui::FontId::proportional(12.0),
+                                text,
+                            );
+                            painter.text(
+                                pos2(cell.center().x, cell.top() + 29.0),
+                                egui::Align2::CENTER_CENTER,
+                                indicator,
+                                egui::FontId::proportional(11.0),
+                                text,
+                            );
+                            hit.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::WidgetType::SelectableLabel,
+                                    true,
+                                    current,
+                                    date.to_string(),
                                 )
-                                .clicked()
-                            {
+                            });
+                            if hit.clicked() {
                                 self.nav.day = date;
                                 self.nav.month = date;
                                 self.dirty();
