@@ -21,11 +21,20 @@ final class WeightAnalysis {
     private final Ui ui;
     private final Context context;
     private final int weightColor;
+    private int pageEnd = -1;
 
     WeightAnalysis(Context context, Ui ui, int weightColor) {
         this.context = context;
         this.ui = ui;
         this.weightColor = weightColor;
+    }
+
+    int pageEnd() {
+        return pageEnd;
+    }
+
+    void restoreState(int end) {
+        pageEnd = end;
     }
 
     void render(LinearLayout card, Backup.Data data) {
@@ -42,10 +51,12 @@ final class WeightAnalysis {
         LinearLayout months = ui.column();
         card.addView(months);
         var summaries = WeightHistory.months(entries);
-        renderMonths(months, summaries, summaries.size());
+        int resolvedEnd = pageEnd < 1 ? summaries.size() : Math.min(pageEnd, summaries.size());
+        renderMonths(months, summaries, resolvedEnd);
     }
 
     private void renderMonths(LinearLayout target, List<WeightHistory.Month> months, int end) {
+        pageEnd = end == months.size() ? -1 : end;
         target.removeAllViews();
         int start = Math.max(0, end - PAGE_SIZE);
         for (int index = end - 1; index >= start; index--) {

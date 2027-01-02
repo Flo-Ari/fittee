@@ -55,7 +55,7 @@ final class ExerciseArt extends ImageView {
         });
         setColorFilter(ui.ink);
         setScaleType(ScaleType.FIT_CENTER);
-        ui.pad(this, 0, 15);
+        ui.pad(this, 2, 2);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 }
