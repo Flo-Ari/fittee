@@ -85,8 +85,21 @@ final class TabPager extends FrameLayout {
         if (action != null) post(action);
     }
 
+    boolean isGesturing() {
+        return dragging || settle != null;
+    }
+
+    void setScrollBottomPadding(int bottom) {
+        if (current instanceof ViewGroup screen && screen.getChildAt(1) instanceof ScrollView scroll) {
+            if (scroll.getPaddingBottom() != bottom) {
+                scroll.setPadding(scroll.getPaddingLeft(), scroll.getPaddingTop(), scroll.getPaddingRight(), bottom);
+            }
+        }
+    }
+
     int scrollY() {
         if (current instanceof ViewGroup screen && screen.getChildAt(1) instanceof ScrollView scroll) {
+            if (scroll instanceof MainActivity.RestoringScrollView restoring) return restoring.scrollPosition();
             return scroll.getScrollY();
         }
         return 0;
@@ -94,7 +107,11 @@ final class TabPager extends FrameLayout {
 
     void restoreScroll(int y) {
         if (current instanceof ViewGroup screen && screen.getChildAt(1) instanceof ScrollView scroll) {
-            scroll.post(() -> scroll.scrollTo(0, y));
+            if (scroll instanceof MainActivity.RestoringScrollView restoring) {
+                restoring.restoreScrollY(y);
+            } else {
+                scroll.post(() -> scroll.scrollTo(0, Math.max(0, y)));
+            }
         }
     }
 

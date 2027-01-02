@@ -48,20 +48,25 @@ final class SettingsPage {
         app.screen("settings", "设置", null, null, body -> {
             ui.heading(body, "应用");
             updateControls(body);
-            ui.gap(body, 6);
+            ui.gap(body, 8);
             ui.heading(body, "数据");
             backupControls(body);
-            ui.gap(body, 6);
+            ui.gap(body, 8);
             ui.heading(body, "偏好");
             appearanceControls(body);
             weekStart(body);
-            action(body, "视觉服务", true, this::visionSettings);
-            action(body, "反馈", true, this::feedback);
+            action(body, "视觉服务", true, () -> openSecondary("vision", this::visionSettings));
+            action(body, "反馈", true, () -> openSecondary("feedback", this::feedback));
         });
     }
 
-    private void feedback() {
-        new FeedbackPage(app, ui, Feedback.forApp(app)).show(this::show);
+    private void openSecondary(String id, java.util.function.Consumer<Runnable> open) {
+        app.resetSecondaryScroll(id);
+        open.accept(app.returnTo(MainActivity.Tab.SETTINGS, "settings", this::show));
+    }
+
+    private void feedback(Runnable back) {
+        new FeedbackPage(app, ui, Feedback.forApp(app)).show(back);
     }
 
     private void action(LinearLayout parent, String label, boolean navigates, Runnable run) {
@@ -72,7 +77,7 @@ final class SettingsPage {
                 new LinearLayout.LayoutParams(ui.dp(19), ui.dp(19)));
         card.addView(row);
         card.setMinimumHeight(ui.dp(48));
-        ui.click(card, ui.surface, 16, ui.line, run);
+        ui.clickGlass(card, LiquidGlass.Tier.CARD, 20, true, run);
         ui.addCard(parent, card);
     }
 
@@ -112,6 +117,10 @@ final class SettingsPage {
     }
 
     void visionSettings() {
+        openSecondary("vision", this::visionSettings);
+    }
+
+    private void visionSettings(Runnable back) {
         Vision.Config existing = null;
         try {
             existing = app.food.vault.load();
@@ -119,7 +128,7 @@ final class SettingsPage {
             // Re-entering all fields can replace an unreadable configuration.
         }
         Vision.Config old = existing;
-        app.screen("vision", "视觉服务", null, this::show, body -> {
+        app.screen("vision", "视觉服务", null, back, body -> {
             LinearLayout card = ui.card();
             int plain = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
             EditText address = ui.field("例如 https://api.example.com/v1", old == null ? "" : old.address(),
@@ -150,23 +159,23 @@ final class SettingsPage {
                     key.setText("");
                     app.hideKeyboard();
                     app.toast("视觉服务配置已保存");
-                    visionSettings();
+                    visionSettings(back);
                 } catch (Exception failure) {
                     app.alert("保存失败", "设备安全存储不可用。");
                 }
             }));
-            ui.gap(body, 7);
-            body.addView(ui.button("清除凭据", ui.paper, ui.rust, () -> new AlertDialog.Builder(app)
+            ui.gap(body, 8);
+            body.addView(ui.button("清除凭据", ui.paper, ui.rust, () -> ui.showDialog(new AlertDialog.Builder(app)
                     .setTitle("清除本机视觉服务配置？").setNegativeButton("取消", null)
                     .setPositiveButton("清除", (dialog, which) -> {
                         try {
                             app.food.vault.clear();
                             app.hideKeyboard();
-                            visionSettings();
+                            visionSettings(back);
                         } catch (Exception failure) {
                             app.alert("清除失败", "设备安全存储不可用。");
                         }
-                    }).show()));
+                    }).create())));
         });
     }
 
@@ -179,7 +188,7 @@ final class SettingsPage {
     private void backupControls(LinearLayout body) {
         action(body, "导出", false, this::exportFile);
         action(body, "导入", false, this::importFile);
-        action(body, "本机快照", true, this::snapshots);
+        action(body, "本机快照", true, () -> openSecondary("snapshots", this::snapshots));
         for (BackupDrive drive : BackupDrive.values()) driveControls(body, drive);
     }
 
@@ -190,10 +199,10 @@ final class SettingsPage {
         }));
         addOption(row, ui.chip("下载", false, () -> {
             if (!driveInstalled(drive)) return;
-            new AlertDialog.Builder(app).setTitle("从 " + drive.label + " 下载")
+            ui.showDialog(new AlertDialog.Builder(app).setTitle("从 " + drive.label + " 下载")
                     .setMessage("在文件选择器的侧栏打开 " + drive.label + "。读取并校验后会显示下载预览。")
                     .setNegativeButton("取消", null)
-                    .setPositiveButton("选择文件", (dialog, which) -> openPicker(backupPicker(), drive.request)).show();
+                    .setPositiveButton("选择文件", (dialog, which) -> openPicker(backupPicker(), drive.request)).create());
         }));
         addOption(row, ui.chip("打开云盘", false, () -> {
             if (!driveInstalled(drive)) return;
@@ -212,7 +221,7 @@ final class SettingsPage {
     }
 
     private void shareBackup(BackupDrive drive) {
-        new AlertDialog.Builder(app).setTitle("上传到 " + drive.label + "？")
+        ui.showDialog(new AlertDialog.Builder(app).setTitle("上传到 " + drive.label + "？")
                 .setMessage("备份含有体重和训练记录。请在云盘中确认账号、位置和上传结果。已有文件由云盘管理。")
                 .setNegativeButton("取消", null).setPositiveButton("继续上传", (dialog, which) -> {
                     Backup.Data data = app.store.data();
@@ -230,13 +239,14 @@ final class SettingsPage {
                         wait.dismiss();
                         app.alert("无法准备上传", "请检查设备可用空间后重试。");
                     });
-                }).show();
+                }).create());
     }
 
     void resume(String page) {
-        if ("snapshots".equals(page)) snapshots();
-        if ("vision".equals(page)) visionSettings();
-        if ("feedback".equals(page)) feedback();
+        Runnable back = app.returnTo(MainActivity.Tab.SETTINGS, "settings", this::show);
+        if ("snapshots".equals(page)) snapshots(back);
+        if ("vision".equals(page)) visionSettings(back);
+        if ("feedback".equals(page)) feedback(back);
     }
 
     private void exportFile() {
@@ -301,8 +311,8 @@ final class SettingsPage {
         }
     }
 
-    private void snapshots() {
-        app.screen("snapshots", "本机快照", null, this::show, body -> {
+    private void snapshots(Runnable back) {
+        app.screen("snapshots", "本机快照", null, back, body -> {
             var files = app.store.snapshots();
             if (files.isEmpty()) ui.note(body, "确认一次恢复后，恢复前的数据会出现在这里。");
             for (File file : files) {
@@ -335,10 +345,10 @@ final class SettingsPage {
                 "体重 %d 天\n手选部位 %d 天\n训练 %d 次，共 %d 组\n收藏食物 %d 项，动作 %d 项\n每周起始日 · 星期%s",
                 weights, parts, training, sets, incoming.favoriteFoods().size(), incoming.favoriteExercises().size(),
                 incoming.mondayFirst() ? "一" : "日");
-        new AlertDialog.Builder(app).setTitle(operation + "预览")
+        ui.showDialog(new AlertDialog.Builder(app).setTitle(operation + "预览")
                 .setMessage("来源 · " + source + "\n\n" + message
                         + "\n\n确认后会先保存本机快照，再用备份替换本机记录、收藏和每周起始日。")
-                .setNegativeButton("取消", null).setPositiveButton("确认" + operation, (dialog, which) -> restore(incoming, operation)).show();
+                .setNegativeButton("取消", null).setPositiveButton("确认" + operation, (dialog, which) -> restore(incoming, operation)).create());
     }
 
     private void restore(Backup.Data incoming, String operation) {
@@ -444,9 +454,9 @@ final class SettingsPage {
                 app.toast("更新已缓存，可在设置中安装");
                 return;
             }
-            new AlertDialog.Builder(app).setTitle("v" + manifest.version() + " 已缓存")
+            ui.showDialog(new AlertDialog.Builder(app).setTitle("v" + manifest.version() + " 已缓存")
                     .setMessage("安装包已通过校验，可以现在安装，也可以稍后继续。")
-                    .setNegativeButton("稍后", null).setPositiveButton("继续安装", (dialog, which) -> installCached()).show();
+                    .setNegativeButton("稍后", null).setPositiveButton("继续安装", (dialog, which) -> installCached()).create());
         }, error -> {
             updateBusy = false;
             if ("settings".equals(app.page)) show();
@@ -494,13 +504,13 @@ final class SettingsPage {
 
     private void requestInstall(File file) {
         if (!app.getPackageManager().canRequestPackageInstalls()) {
-            new AlertDialog.Builder(app).setTitle("允许 Fittee 安装更新")
+            ui.showDialog(new AlertDialog.Builder(app).setTitle("允许 Fittee 安装更新")
                     .setMessage("请在系统设置允许来自 Fittee 的安装，返回后点击「安装已缓存版本」。")
                     .setNegativeButton("稍后", null).setPositiveButton("打开系统设置", (dialog, which) -> {
                         Intent permission = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                                 Uri.parse("package:" + app.getPackageName()));
                         openPicker(permission, INSTALL_PERMISSION);
-                    }).show();
+                    }).create());
             return;
         }
         try {
@@ -526,6 +536,8 @@ final class SettingsPage {
         layout.addView(spinner, new LinearLayout.LayoutParams(ui.dp(32), ui.dp(32)));
         ui.gap(layout, 12);
         layout.addView(ui.text(label, 16, ui.ink, false));
-        return new AlertDialog.Builder(app).setView(layout).setCancelable(false).show();
+        AlertDialog dialog = new AlertDialog.Builder(app).setView(layout).setCancelable(false).create();
+        ui.showDialog(dialog);
+        return dialog;
     }
 }

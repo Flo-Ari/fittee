@@ -302,6 +302,31 @@ public class DomainTest {
                 .put("sha256", "garbage"), "v0.1.1", "com.fittee.app"));
     }
 
+    @Test public void repeatedHistoricalSetsPreserveCountTrendAndBackupRoundTrip() throws Exception {
+        var repeated = new Training.Session(UUID.randomUUID().toString(), DATE, 1,
+                LocalTime.of(18, 0), LocalTime.of(18, 45), List.of(
+                new Training.ExerciseLog(BENCH, List.of(set(55, 6), set(55, 6), set(60, 5))),
+                new Training.ExerciseLog(PULLUP, List.of(set(0, 10), set(0, 10))),
+                new Training.ExerciseLog(Training.Exercise.PLANK, List.of(
+                        new Training.TimedSet(90), new Training.TimedSet(90))),
+                new Training.ExerciseLog(Training.Exercise.INCLINE_WALK, List.of(
+                        slope(8, 4.5, 300), slope(8, 4.5, 300)))));
+        var original = Backup.Data.empty().withSession(repeated);
+        var decoded = Backup.decode(Backup.encode(original));
+        assertEquals(original, decoded);
+        var restoredSession = decoded.sessions().get(0);
+        assertEquals(9, restoredSession.setCount());
+        assertEquals(3, restoredSession.exercises().get(0).sets().size());
+        assertEquals(set(60, 5), Training.history(decoded.sessions(), BENCH).get(0).heaviest());
+        assertEquals(restoredSession, Training.previous(decoded.sessions(), BENCH, DATE, null).session());
+        var pullHistory = Training.history(decoded.sessions(), PULLUP);
+        assertEquals(set(0, 10), pullHistory.get(0).unweighted());
+        assertEquals(List.of(new TrendView.Point(0, 5)),
+                TrendView.charts(Training.Exercise.INCLINE_WALK,
+                        Training.history(decoded.sessions(), Training.Exercise.INCLINE_WALK), false)
+                        .get(0).series().get(0).points());
+    }
+
     private static Training.Session session(LocalDate date, long time, Training.Exercise exercise, Training.WorkSet... sets) {
         return new Training.Session(UUID.randomUUID().toString(), date, time,
                 List.of(new Training.ExerciseLog(exercise, List.<Training.SetRecord>of(sets))));

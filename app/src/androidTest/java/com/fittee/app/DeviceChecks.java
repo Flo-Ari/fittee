@@ -47,6 +47,10 @@ public final class DeviceChecks extends Instrumentation {
             } else if (options.containsKey("weightLabels")) {
                 testWeightLabels();
                 report.putString("stream", "\nWeight chart labels passed for single, paired, distinct and tied points.\n");
+            } else if (options.containsKey("liquidGlass")) {
+                testLiquidGlassAndReturnRestoration();
+                testFoodDetailRecreation();
+                report.putString("stream", "\nLiquid glass UI, 3-col grid, set numbering, calorie emphasis, borderless controls, tab scroll restoration and activity recreation passed.\n");
             } else if (options.containsKey("updateFixture")) {
                 openUpdateFixture();
                 report.putString("stream", "\nClosed the verified update UI fixture.\n");
@@ -63,6 +67,370 @@ public final class DeviceChecks extends Instrumentation {
             report.putString("stream", "\nFittee device check failed: " + error + "\n");
             finish(Activity.RESULT_CANCELED, report);
         }
+    }
+
+    private void testLiquidGlassAndReturnRestoration() throws Exception {
+        var activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        Backup.Data original = activity.store.data();
+        try {
+            LocalDate today = LocalDate.now();
+            var repeated = new Training.Session(java.util.UUID.randomUUID().toString(), today, 100,
+                    java.time.LocalTime.of(18, 0), java.time.LocalTime.of(18, 45),
+                    java.util.List.of(new Training.ExerciseLog(Training.Exercise.BENCH,
+                            java.util.List.of(new Training.WorkSet(55, 6), new Training.WorkSet(55, 6)))));
+            Backup.Data seeded = Backup.Data.empty().withSession(repeated)
+                    .withDay(today, new Backup.Day(70.5, Set.of()));
+            activity.store.save(seeded);
+
+            Ui ui = new Ui(activity);
+            int[] calScroll = new int[1];
+            int[] libScroll = new int[1];
+            int[] foodScroll = new int[1];
+            int[] settingsScroll = new int[1];
+
+            // 1. Calendar: scroll deep, open session, back restores tab + scroll.
+            runOnMainSync(() -> activity.switchTab(MainActivity.Tab.CALENDAR));
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                ScrollView s = activeScroll(activity);
+                s.scrollTo(0, Math.min(ui.dp(320), maxScroll(s)));
+                calScroll[0] = s.getScrollY();
+                assertTrue(calScroll[0] > 0, "calendar did not scroll");
+                View card = findClickableWithText(activeRoot(activity), "哑铃平板卧推");
+                assertTrue(card.performClick(), "calendar session card not clickable");
+            });
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                assertTrue(activity.page.startsWith("session/"), "did not open session from calendar");
+                activity.onBackPressed();
+            });
+            waitForIdleSync();
+            SystemClock.sleep(80);
+            runOnMainSync(() -> {
+                assertTrue(activity.tab == MainActivity.Tab.CALENDAR && "calendar".equals(activity.page),
+                        "back did not return to calendar");
+                assertTrue(Math.abs(activeScroll(activity).getScrollY() - calScroll[0]) <= 2,
+                        "calendar scroll not restored: expected " + calScroll[0] + " got " + activeScroll(activity).getScrollY());
+            });
+
+            // 2. Training: verify 3-column grid, small icon, centered labels, scroll preservation, and cross-tab independence.
+            runOnMainSync(() -> activity.switchTab(MainActivity.Tab.TRAINING));
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                View content = activeRoot(activity);
+                View firstCard = findClickableWithText(content, "哑铃平板卧推");
+                LinearLayout gridRow = (LinearLayout) firstCard.getParent();
+                int cardCount = 0;
+                for (int i = 0; i < gridRow.getChildCount(); i++) {
+                    if (gridRow.getChildAt(i) instanceof LinearLayout) cardCount++;
+                }
+                assertTrue(cardCount == 3, "expected 3 exercise cards per row, got " + cardCount);
+                android.view.ViewGroup well = (android.view.ViewGroup) ((LinearLayout) firstCard).getChildAt(0);
+                assertTrue(well.getHeight() > 0 && well.getHeight() <= ui.dp(60),
+                        "exercise icon well unexpected height: " + well.getHeight());
+                android.widget.TextView label = findText(firstCard, "哑铃平板卧推");
+                assertTrue((label.getGravity() & android.view.Gravity.HORIZONTAL_GRAVITY_MASK) == android.view.Gravity.CENTER_HORIZONTAL,
+                        "exercise label is not horizontally centered");
+                ScrollView s = activeScroll(activity);
+                s.scrollTo(0, Math.min(ui.dp(420), maxScroll(s)));
+                libScroll[0] = s.getScrollY();
+                assertTrue(libScroll[0] > 0, "training library did not scroll");
+            });
+
+            // 2b. Timing dialog positive button says "保存".
+            runOnMainSync(() -> findByDescContains(activeRoot(activity), "训练计时").performClick());
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                android.app.AlertDialog dialog = activity.training.activeDialog;
+                assertTrue(dialog != null && dialog.isShowing(), "timing dialog did not open");
+                assertTrue("保存".contentEquals(dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).getText()),
+                        "timing save button text is not 保存");
+                dialog.dismiss();
+            });
+            waitForIdleSync();
+
+            // 2c. Historical 2-identical-set expansion, numbering, centering, borderless remove, spacing, and round-trip save.
+            runOnMainSync(() -> activity.training.session(repeated, () -> activity.switchTab(MainActivity.Tab.TRAINING)));
+            waitForIdleSync();
+            runOnMainSync(() -> findClickableWithText(activeRoot(activity), "哑铃平板卧推").performClick());
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                android.app.AlertDialog dialog = activity.training.activeDialog;
+                assertTrue(dialog != null && dialog.isShowing(), "exercise record dialog did not open");
+                View dv = dialog.getWindow().getDecorView();
+                assertTrue(findTextOrNull(dv, "组数") == null, "组数 label should be removed");
+                assertTrue(findTextOrNull(dv, "添加不同正式组") == null, "old add label should be replaced");
+                findText(dv, "第1组");
+                findText(dv, "第2组");
+                android.widget.TextView weightTitle = findText(dv, "重量（kg）");
+                android.widget.TextView repsTitle = findText(dv, "次数");
+                int centerMask = android.view.Gravity.HORIZONTAL_GRAVITY_MASK;
+                assertTrue((weightTitle.getGravity() & centerMask) == android.view.Gravity.CENTER_HORIZONTAL,
+                        "weight column title not centered");
+                assertTrue((repsTitle.getGravity() & centerMask) == android.view.Gravity.CENTER_HORIZONTAL,
+                        "reps column title not centered");
+                android.widget.EditText firstInput = (android.widget.EditText) findFirst(dv, v -> v instanceof android.widget.EditText);
+                assertTrue((firstInput.getGravity() & centerMask) == android.view.Gravity.CENTER_HORIZONTAL,
+                        "set input text not centered");
+                assertTrue("55".equals(firstInput.getText().toString()), "historical set 1 weight not expanded");
+                View remove1 = findByDescContains(dv, "移除第1组");
+                View remove2 = findByDescContains(dv, "移除第2组");
+                assertTrue(remove1.getWidth() >= ui.dp(44) && remove1.getHeight() >= ui.dp(44),
+                        "remove button touch target too small");
+                assertTrue(remove1.getBackground() instanceof android.graphics.drawable.RippleDrawable
+                        && ((android.graphics.drawable.RippleDrawable) remove1.getBackground()).getNumberOfLayers() == 1,
+                        "remove button should be borderless with only a ripple mask");
+                android.widget.TextView addBtn = findText(dv, "添加正式组");
+                LinearLayout form = (LinearLayout) addBtn.getParent();
+                View groupsContainer = form.getChildAt(form.indexOfChild(addBtn) - 2);
+                int[] groupLoc = new int[2];
+                int[] addLoc = new int[2];
+                groupsContainer.getLocationOnScreen(groupLoc);
+                addBtn.getLocationOnScreen(addLoc);
+                assertTrue(addLoc[1] - (groupLoc[1] + groupsContainer.getHeight()) >= ui.dp(12),
+                        "missing distinct gap above 添加正式组");
+                addBtn.performClick();
+                findText(dv, "第3组");
+                remove2.performClick();
+                assertTrue(findTextOrNull(dv, "第3组") == null, "set numbers did not collapse consecutively");
+                findText(dv, "第1组");
+                findText(dv, "第2组");
+                dialog.dismiss();
+            });
+            waitForIdleSync();
+            runOnMainSync(() -> findClickableWithText(activeRoot(activity), "哑铃平板卧推").performClick());
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                android.app.AlertDialog dialog = activity.training.activeDialog;
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            });
+            waitForIdleSync();
+            assertTrue(activity.store.data().sessions().get(0).setCount() == 2,
+                    "saving expanded historical sets changed set count");
+            runOnMainSync(() -> activity.onBackPressed());
+            waitForIdleSync();
+            SystemClock.sleep(80);
+            runOnMainSync(() -> assertTrue(Math.abs(activeScroll(activity).getScrollY() - libScroll[0]) <= 2,
+                    "training library scroll not restored after session edit"));
+
+            // 3. Training analysis -> history -> session -> back -> back.
+            runOnMainSync(() -> {
+                findText(activeRoot(activity), "分析").performClick();
+            });
+            waitForIdleSync();
+            runOnMainSync(() -> findText(activeRoot(activity), "哑铃平板卧推 ›").performClick());
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                assertTrue("exercise/BENCH".equals(activity.page), "did not open exercise history");
+                findClickableWithText(activeRoot(activity), "55 kg × 6 次").performClick();
+            });
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                assertTrue(activity.page.startsWith("session/"), "did not open session from history");
+                activity.onBackPressed();
+            });
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                assertTrue("exercise/BENCH".equals(activity.page), "did not return to history");
+                activity.onBackPressed();
+            });
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                assertTrue(activity.tab == MainActivity.Tab.TRAINING && "analysis".equals(activity.page),
+                        "did not return to training analysis");
+                findText(activeRoot(activity), "训练").performClick();
+            });
+            waitForIdleSync();
+            SystemClock.sleep(80);
+            runOnMainSync(() -> assertTrue(Math.abs(activeScroll(activity).getScrollY() - libScroll[0]) <= 2,
+                    "training library scroll not restored across analysis toggle"));
+
+            // 4. Food: verify kcal Spannable emphasis, borderless favorite star, search & scroll restoration.
+            runOnMainSync(() -> activity.switchTab(MainActivity.Tab.FOOD));
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                View content = activeRoot(activity);
+                android.widget.TextView kcal = findTextContains(content, "kcal / 100 g");
+                assertTrue(kcal.getText() instanceof android.text.Spanned, "kcal text is not styled with spans");
+                android.text.Spanned spanned = (android.text.Spanned) kcal.getText();
+                assertTrue(spanned.getSpans(0, spanned.length(), android.text.style.RelativeSizeSpan.class).length > 0,
+                        "kcal number missing RelativeSizeSpan");
+                assertTrue(spanned.getSpans(0, spanned.length(), android.text.style.ForegroundColorSpan.class).length > 0,
+                        "kcal number missing theme color span");
+                View star = findByDescContains(content, "收藏 ");
+                assertTrue(star.getWidth() >= ui.dp(48) && star.getHeight() >= ui.dp(48),
+                        "food favorite touch target too small");
+                assertTrue(star.getBackground() instanceof android.graphics.drawable.RippleDrawable
+                        && ((android.graphics.drawable.RippleDrawable) star.getBackground()).getNumberOfLayers() == 1,
+                        "food favorite button should be borderless with only a ripple mask");
+                ScrollView s = activeScroll(activity);
+                s.scrollTo(0, Math.min(ui.dp(600), maxScroll(s)));
+                foodScroll[0] = s.getScrollY();
+                assertTrue(foodScroll[0] > 0, "food list did not scroll");
+            });
+
+            // Multi-tab cross-access preserves Settings and Food independently.
+            runOnMainSync(() -> activity.switchTab(MainActivity.Tab.SETTINGS));
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                ScrollView s = activeScroll(activity);
+                s.scrollTo(0, Math.min(ui.dp(360), maxScroll(s)));
+                settingsScroll[0] = s.getScrollY();
+                assertTrue(settingsScroll[0] > 0, "settings did not scroll");
+                findClickableWithText(activeRoot(activity), "反馈").performClick();
+            });
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                assertTrue("feedback".equals(activity.page), "feedback page did not open");
+                findByDescContains(activeRoot(activity), "返回").performClick();
+            });
+            waitForIdleSync();
+            SystemClock.sleep(80);
+            runOnMainSync(() -> {
+                assertTrue(activity.tab == MainActivity.Tab.SETTINGS && "settings".equals(activity.page),
+                        "header back did not return to settings");
+                assertTrue(Math.abs(activeScroll(activity).getScrollY() - settingsScroll[0]) <= 2,
+                        "settings scroll not restored");
+                activity.switchTab(MainActivity.Tab.FOOD);
+            });
+            waitForIdleSync();
+            SystemClock.sleep(80);
+            runOnMainSync(() -> {
+                assertTrue(Math.abs(activeScroll(activity).getScrollY() - foodScroll[0]) <= 2,
+                        "food scroll lost after multi-tab switch");
+                findText(activeRoot(activity), "食物").performClick();
+            });
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                android.widget.EditText search = (android.widget.EditText) findFirst(activeRoot(activity), v -> v instanceof android.widget.EditText);
+                search.setText("米饭");
+            });
+            waitForIdleSync();
+            runOnMainSync(() -> findClickableWithText(activeRoot(activity), "米饭（熟）").performClick());
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                assertTrue(activity.page.startsWith("foodDetail/"), "did not open food detail");
+                activity.onBackPressed();
+            });
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                android.widget.EditText search = (android.widget.EditText) findFirst(activeRoot(activity), v -> v instanceof android.widget.EditText);
+                assertTrue("米饭".contentEquals(search.getText()), "food search query not restored on return");
+            });
+        } finally {
+            activity.store.save(original);
+            runOnMainSync(activity::finish);
+        }
+    }
+
+    private void testFoodDetailRecreation() throws Exception {
+        MainActivity origin = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        var recreated = new java.util.concurrent.ArrayBlockingQueue<MainActivity>(1);
+        var callbacks = new android.app.Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityCreated(Activity activity, Bundle state) {
+                if (activity instanceof MainActivity replacement && replacement != origin) recreated.offer(replacement);
+            }
+            @Override public void onActivityStarted(Activity activity) {}
+            @Override public void onActivityResumed(Activity activity) {}
+            @Override public void onActivityPaused(Activity activity) {}
+            @Override public void onActivityStopped(Activity activity) {}
+            @Override public void onActivitySaveInstanceState(Activity activity, Bundle state) {}
+            @Override public void onActivityDestroyed(Activity activity) {}
+        };
+        origin.getApplication().registerActivityLifecycleCallbacks(callbacks);
+        MainActivity replacement = null;
+        try {
+            runOnMainSync(() -> origin.switchTab(MainActivity.Tab.FOOD));
+            waitForIdleSync();
+            int[] listScroll = new int[1];
+            runOnMainSync(() -> {
+                ScrollView scroll = activeScroll(origin);
+                scroll.scrollTo(0, Math.min(new Ui(origin).dp(850), maxScroll(scroll)));
+                listScroll[0] = scroll.getScrollY();
+                assertTrue(listScroll[0] > 0, "food list did not scroll before recreation");
+                findClickableWithText(activeRoot(origin), "米饭（熟）").performClick();
+            });
+            waitForIdleSync();
+            runOnMainSync(origin::recreate);
+            replacement = recreated.poll(10, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue(replacement != null, "activity did not recreate");
+            waitForIdleSync();
+            MainActivity restored = replacement;
+            runOnMainSync(() -> assertTrue(restored.page.startsWith("foodDetail/"), "food detail lost on recreation"));
+            sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                assertTrue(restored.tab == MainActivity.Tab.FOOD && "food".equals(restored.page),
+                        "system back did not return to food list after recreation");
+                assertTrue(Math.abs(activeScroll(restored).getScrollY() - listScroll[0]) <= 2,
+                        "food list scroll was overwritten during recreation");
+            });
+        } finally {
+            origin.getApplication().unregisterActivityLifecycleCallbacks(callbacks);
+            runOnMainSync((replacement == null ? origin : replacement)::finish);
+        }
+    }
+
+    private static View activeRoot(MainActivity activity) {
+        android.view.ViewGroup root = (android.view.ViewGroup) ((android.view.ViewGroup) activity.findViewById(android.R.id.content)).getChildAt(0);
+        return ((TabPager) root.getChildAt(0)).getChildAt(0);
+    }
+
+    private static ScrollView activeScroll(MainActivity activity) {
+        return (ScrollView) ((android.view.ViewGroup) activeRoot(activity)).getChildAt(1);
+    }
+
+    private static int maxScroll(ScrollView scroll) {
+        return Math.max(0, scroll.getChildAt(0).getHeight() + scroll.getPaddingTop() + scroll.getPaddingBottom() - scroll.getHeight());
+    }
+
+    private static View findFirst(View root, java.util.function.Predicate<View> test) {
+        var queue = new java.util.ArrayDeque<View>();
+        queue.add(root);
+        while (!queue.isEmpty()) {
+            View v = queue.remove();
+            if (test.test(v)) return v;
+            if (v instanceof android.view.ViewGroup g) {
+                for (int i = 0; i < g.getChildCount(); i++) queue.add(g.getChildAt(i));
+            }
+        }
+        throw new AssertionError("matching view not found");
+    }
+
+    private static android.widget.TextView findText(View root, String exact) {
+        return (android.widget.TextView) findFirst(root,
+                v -> v instanceof android.widget.TextView tv && exact.equals(tv.getText().toString()));
+    }
+
+    private static android.widget.TextView findTextOrNull(View root, String exact) {
+        var queue = new java.util.ArrayDeque<View>();
+        queue.add(root);
+        while (!queue.isEmpty()) {
+            View v = queue.remove();
+            if (v instanceof android.widget.TextView tv && exact.equals(tv.getText().toString())) return tv;
+            if (v instanceof android.view.ViewGroup g) {
+                for (int i = 0; i < g.getChildCount(); i++) queue.add(g.getChildAt(i));
+            }
+        }
+        return null;
+    }
+
+    private static android.widget.TextView findTextContains(View root, String part) {
+        return (android.widget.TextView) findFirst(root,
+                v -> v instanceof android.widget.TextView tv && tv.getText().toString().contains(part));
+    }
+
+    private static View findByDescContains(View root, String part) {
+        return findFirst(root, v -> v.getContentDescription() != null && v.getContentDescription().toString().contains(part));
+    }
+
+    private static View findClickableWithText(View root, String part) {
+        View target = findTextContains(root, part);
+        while (!target.isClickable() && target.getParent() instanceof View parent) target = parent;
+        assertTrue(target.isClickable(), "no clickable ancestor for " + part);
+        return target;
     }
 
     private void testWeightLabels() {
@@ -122,7 +490,7 @@ public final class DeviceChecks extends Instrumentation {
     private void testNavigationAndDraftMigration() throws Exception {
         var activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        LinearLayout root = (LinearLayout) ((android.view.ViewGroup) activity.findViewById(android.R.id.content)).getChildAt(0);
+        android.view.ViewGroup root = (android.view.ViewGroup) ((android.view.ViewGroup) activity.findViewById(android.R.id.content)).getChildAt(0);
         TabPager pages = (TabPager) root.getChildAt(0);
         LinearLayout tabs = (LinearLayout) root.getChildAt(1);
         int[] origin = new int[2];
@@ -226,7 +594,7 @@ public final class DeviceChecks extends Instrumentation {
         waitForIdleSync();
         Rect visible = new Rect();
         runOnMainSync(() -> {
-            var root = (LinearLayout) ((android.view.ViewGroup) activity.findViewById(android.R.id.content)).getChildAt(0);
+            var root = (android.view.ViewGroup) ((android.view.ViewGroup) activity.findViewById(android.R.id.content)).getChildAt(0);
             var pages = (TabPager) root.getChildAt(0);
             var screen = (LinearLayout) pages.getChildAt(0);
             var scroll = (ScrollView) screen.getChildAt(1);

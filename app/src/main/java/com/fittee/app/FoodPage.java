@@ -4,9 +4,16 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.graphics.Typeface;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.text.InputType;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.StyleSpan;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
@@ -42,7 +49,10 @@ final class FoodPage {
     private String query;
     private String group;
     private String candidate;
+    private String detailCandidate;
     private String pendingPhoto;
+    private int categoryScrollX;
+    private int groupScrollX;
     private boolean visionBusy;
     private List<String> pendingCandidates = List.of();
 
@@ -57,7 +67,10 @@ final class FoodPage {
         category = state == null ? Category.ALL : Category.valueOf(state.getString("energyCategory",
                 (group == null ? Category.ALL : Category.FOOD).name()));
         candidate = state == null ? null : state.getString("candidate");
+        detailCandidate = state == null ? null : state.getString("detailCandidate");
         pendingPhoto = state == null ? null : state.getString("cameraPending");
+        categoryScrollX = state == null ? 0 : Math.max(0, state.getInt("foodCategoryScrollX", 0));
+        groupScrollX = state == null ? 0 : Math.max(0, state.getInt("foodGroupScrollX", 0));
         File directory = new File(app.getCacheDir(), AppFiles.PHOTO);
         File[] stale = directory.listFiles(file -> !file.getName().equals(pendingPhoto)
                 && file.isFile() && file.lastModified() < System.currentTimeMillis() - 3_600_000);
@@ -69,49 +82,68 @@ final class FoodPage {
         state.putString("foodGroup", group);
         state.putString("energyCategory", category.name());
         state.putString("candidate", candidate);
+        state.putString("detailCandidate", detailCandidate);
         state.putString("cameraPending", pendingPhoto);
+        state.putInt("foodCategoryScrollX", categoryScrollX);
+        state.putInt("foodGroupScrollX", groupScrollX);
     }
 
     void show() {
         render(false);
     }
 
+    void resume(String page) {
+        if (page == null) return;
+        if (page.startsWith("foodDetail/")) {
+            FoodCatalog.Food food = catalog.exact(page.substring("foodDetail/".length()));
+            if (food != null) detail(food, detailCandidate, app.returnTo(MainActivity.Tab.FOOD, "food", this::show));
+        } else if ("energy/resting".equals(page)) {
+            calculator.resting(app.returnTo(MainActivity.Tab.FOOD, "food", this::show));
+        } else if (page.startsWith("energy/")) {
+            EnergyEstimate.Activity activity = EnergyEstimate.Activity.valueOf(page.substring("energy/".length()));
+            calculator.activity(activity, app.returnTo(MainActivity.Tab.FOOD, "food", this::show));
+        }
+    }
+
     private void render(boolean resetScroll) {
+        if (resetScroll) app.resetScroll("food");
         app.screen("food", "热量", null, null, body -> {
             HorizontalScrollView filter = new HorizontalScrollView(app);
             filter.setHorizontalScrollBarEnabled(false);
+            filter.setOnScrollChangeListener((v, x, y, oldX, oldY) -> categoryScrollX = Math.max(0, x));
             LinearLayout row = ui.row();
+            TextView activeCategoryChip = null;
             for (Category option : Category.values()) {
-                if (row.getChildCount() > 0) ui.gap(row, 5);
+                if (row.getChildCount() > 0) ui.gap(row, 6);
                 TextView chip = ui.chip(option.label, category == option, () -> {
                     if (category == option) return;
                     app.hideKeyboard();
                     category = option;
                     render(true);
                 });
-                ui.pad(chip, 9, 6);
+                ui.pad(chip, 11, 6);
                 row.addView(chip);
-                if (category == option) revealFilter(filter, chip);
+                if (category == option) activeCategoryChip = chip;
             }
             filter.addView(row);
             body.addView(filter);
-            ui.gap(body, 7);
+            restoreHorizontal(filter, categoryScrollX, activeCategoryChip);
+            ui.gap(body, 10);
             EditText search = category == Category.ALL || category == Category.FOOD ? foodControls(body) : null;
             LinearLayout results = ui.column();
             body.addView(results);
+            showResults(results);
             if (search != null) ui.watch(search, value -> {
                 query = value;
                 showResults(results);
             });
-            showResults(results);
         });
-        if (resetScroll) app.resetScroll();
     }
 
     private EditText foodControls(LinearLayout body) {
         body.addView(ui.button(visionBusy ? "正在识别照片…" : "拍照识别", true, this::startCamera));
         if (!pendingCandidates.isEmpty()) {
-            ui.gap(body, 7);
+            ui.gap(body, 8);
             body.addView(ui.button("选择识别结果", false, this::chooseCandidate));
         }
         if (candidate != null) {
@@ -119,42 +151,51 @@ final class FoodPage {
             LinearLayout match = ui.card();
             match.addView(ui.text("识别候选 · " + candidate, 16, ui.ink, true));
             ui.note(match, "未找到对应条目。请搜索相似食物并选择参考。");
+            ui.gap(match, 6);
             match.addView(ui.chip("清除候选", false, () -> { candidate = null; query = ""; show(); }));
             ui.addCard(body, match);
         }
-        ui.gap(body, 9);
+        ui.gap(body, 10);
         EditText search = ui.field("搜索食物，例如米饭、鸡蛋、可乐", query, InputType.TYPE_CLASS_TEXT, 60);
         body.addView(search);
-        ui.gap(body, 7);
+        ui.gap(body, 8);
         if (category == Category.FOOD) {
             HorizontalScrollView filters = new HorizontalScrollView(app);
             filters.setHorizontalScrollBarEnabled(false);
+            filters.setOnScrollChangeListener((v, x, y, oldX, oldY) -> groupScrollX = Math.max(0, x));
             LinearLayout groups = ui.row();
+            TextView activeGroupChip = null;
             groups.addView(ui.chip("全部食物", group == null, () -> setGroup(null)));
             ui.gap(groups, 6);
             TextView favorite = ui.chip(FAVORITES, FAVORITES.equals(group), () -> setGroup(FAVORITES));
             groups.addView(favorite);
-            if (FAVORITES.equals(group)) revealFilter(filters, favorite);
+            if (FAVORITES.equals(group)) activeGroupChip = favorite;
             for (String value : catalog.groups()) {
                 ui.gap(groups, 6);
                 TextView chip = ui.chip(value, value.equals(group), () -> setGroup(value));
                 groups.addView(chip);
-                if (value.equals(group)) revealFilter(filters, chip);
+                if (value.equals(group)) activeGroupChip = chip;
             }
             filters.addView(groups);
             body.addView(filters);
-            ui.gap(body, 7);
+            restoreHorizontal(filters, groupScrollX, activeGroupChip);
+            ui.gap(body, 8);
         }
         return search;
     }
 
-    private static void revealFilter(HorizontalScrollView filter, TextView chip) {
-        filter.post(() -> filter.scrollTo(Math.max(0, chip.getRight() - filter.getWidth()), 0));
+    private static void restoreHorizontal(HorizontalScrollView filter, int savedX, TextView activeChip) {
+        if (savedX > 0) {
+            filter.post(() -> filter.scrollTo(savedX, 0));
+        } else if (activeChip != null) {
+            filter.post(() -> filter.scrollTo(Math.max(0, activeChip.getRight() - filter.getWidth()), 0));
+        }
     }
 
     private void setGroup(String newGroup) {
         app.hideKeyboard();
         group = newGroup;
+        groupScrollX = 0;
         render(true);
     }
 
@@ -185,45 +226,68 @@ final class FoodPage {
     }
 
     private void addFood(LinearLayout target, FoodCatalog.Food food, boolean onlyFavorites) {
+        String kcalValue = String.valueOf(food.kcalPer100());
+        CharSequence metric = ui.kcalSpan(kcalValue + " kcal / 100 g", kcalValue, 1.65f);
         item(target, food.name(), "1" + food.portion() + " ≈ " + Ui.number(food.grams()) + " g",
-                food.kcalPer100() + " kcal / 100 g", favorite(food, onlyFavorites ? () -> showResults(target) : null),
+                metric, 12, ui.muted, favorite(food, onlyFavorites ? () -> showResults(target) : null),
                 () -> {
-                app.hideKeyboard();
-                detail(food, candidate);
+                    app.hideKeyboard();
+                    String id = "foodDetail/" + food.name();
+                    app.resetSecondaryScroll(id);
+                    detail(food, candidate, app.returnTo(MainActivity.Tab.FOOD, "food", this::show));
                 });
     }
 
     private void addCalculators(LinearLayout target) {
         if (category == Category.ALL || category == Category.RESTING) {
-            item(target, EnergyCalculator.RESTING_LABEL, "Mifflin–St Jeor", "kcal/天", null,
-                    () -> calculator.resting(this::show));
+            item(target, EnergyCalculator.RESTING_LABEL, "Mifflin–St Jeor", "kcal/天", 13, ui.kcalColor, null,
+                    () -> {
+                        app.resetSecondaryScroll("energy/resting");
+                        calculator.resting(app.returnTo(MainActivity.Tab.FOOD, "food", this::show));
+                    });
         }
         for (EnergyEstimate.Activity activity : EnergyEstimate.Activity.values()) {
             boolean strength = activity == EnergyEstimate.Activity.STRENGTH;
             if (category != Category.ALL && category != (strength ? Category.STRENGTH : Category.CARDIO)) continue;
-            item(target, activity.label, strength ? "力量消耗估算" : "有氧消耗估算", "kcal", null,
-                    () -> calculator.activity(activity, this::show));
+            item(target, activity.label, strength ? "力量消耗估算" : "有氧消耗估算", "kcal", 13, ui.kcalColor, null,
+                    () -> {
+                        app.resetSecondaryScroll("energy/" + activity.name());
+                        calculator.activity(activity, app.returnTo(MainActivity.Tab.FOOD, "food", this::show));
+                    });
         }
     }
 
-    private void item(LinearLayout target, String name, String detail, String metric, View accessory, Runnable open) {
+    private void item(LinearLayout target, String name, String detail, CharSequence metric,
+                      int metricSp, int metricColor, View accessory, Runnable open) {
         LinearLayout card = ui.card();
         LinearLayout row = ui.row();
         LinearLayout labels = ui.column();
         labels.addView(ui.text(name, 16, ui.ink, true));
         ui.note(labels, detail);
-        labels.addView(ui.text(metric, 13, ui.accent, true));
+        ui.gap(labels, 4);
+        labels.addView(ui.text(metric, metricSp, metricColor, metricColor == ui.kcalColor));
         row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
-        if (accessory != null) row.addView(accessory);
-        else row.addView(new Ui.Glyph(app, "chevron", ui.muted), new LinearLayout.LayoutParams(ui.dp(19), ui.dp(19)));
+        if (accessory != null) {
+            ui.gap(row, 6);
+            row.addView(accessory);
+        } else {
+            row.addView(new Ui.Glyph(app, "chevron", ui.muted), new LinearLayout.LayoutParams(ui.dp(19), ui.dp(19)));
+        }
         card.addView(row);
-        ui.click(card, ui.surface, 16, ui.line, open);
+        ui.clickGlass(card, LiquidGlass.Tier.CARD, 20, true, open);
         ui.addCard(target, card);
     }
 
     private TextView favorite(FoodCatalog.Food food, Runnable changed) {
-        TextView star = ui.chip("", false, () -> {});
-        star.setTextSize(24);
+        TextView star = ui.text("", 24, ui.muted, false);
+        star.setMinWidth(ui.dp(48));
+        star.setMinimumWidth(ui.dp(48));
+        star.setMinHeight(ui.dp(48));
+        star.setMinimumHeight(ui.dp(48));
+        star.setGravity(Gravity.CENTER);
+        star.setBackground(LiquidGlass.borderlessRipple(ui));
+        star.setFocusable(true);
+        LiquidGlass.attachSpring(star, false);
         updateFavorite(star, food);
         star.setOnClickListener(view -> {
             if (app.save(app.store.data().toggleFood(food.name()))) {
@@ -237,32 +301,59 @@ final class FoodPage {
     private void updateFavorite(TextView star, FoodCatalog.Food food) {
         boolean active = app.store.data().favoriteFoods().contains(food.name());
         star.setText(active ? "★" : "☆");
+        star.setTextColor(active ? ui.starActive : ui.muted);
         star.setSelected(active);
         star.setContentDescription((active ? "取消收藏 " : "收藏 ") + food.name());
     }
 
-    private void detail(FoodCatalog.Food food, String recognized) {
-        app.screen("foodDetail", food.name(), food.group(), this::show, favorite(food, null), body -> {
-            LinearLayout calculator = ui.card();
+    private CharSequence highlightTrailingNumber(String fullText, String numberText, float scale) {
+        SpannableStringBuilder builder = new SpannableStringBuilder(fullText);
+        int start = fullText.lastIndexOf(numberText);
+        if (start >= 0 && !numberText.isEmpty()) {
+            int end = start + numberText.length();
+            builder.setSpan(new RelativeSizeSpan(scale), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            builder.setSpan(new StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            builder.setSpan(new ForegroundColorSpan(ui.kcalColor), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return builder;
+    }
+
+    private void detail(FoodCatalog.Food food, String recognized, Runnable back) {
+        detailCandidate = recognized;
+        app.screen("foodDetail/" + food.name(), food.name(), food.group(), back, favorite(food, null), body -> {
+            LinearLayout panel = ui.card();
             if (recognized != null) {
-                ui.note(calculator, "识别候选 · " + recognized + "\n估算依据 · " + food.name());
-                ui.gap(calculator, 9);
+                ui.note(panel, "识别候选 · " + recognized + "\n估算依据 · " + food.name());
+                ui.gap(panel, 10);
             }
-            ui.note(calculator, "每 100 g · " + food.kcalPer100() + " kcal");
-            ui.note(calculator, "常用份量 · 1" + food.portion() + " ≈ " + Ui.number(food.grams())
-                    + " g · " + Ui.number(food.calories(food.grams())) + " kcal");
-            ui.gap(calculator, 13);
-            TextView estimate = ui.text("", 24, ui.accent, true);
+            String per100Num = String.valueOf(food.kcalPer100());
+            TextView per100 = ui.text(highlightTrailingNumber("每 100 g · " + per100Num + " kcal", per100Num, 1.28f),
+                    14, ui.muted, false);
+            panel.addView(per100);
+            ui.gap(panel, 3);
+            String portionNum = Ui.number(food.calories(food.grams()));
+            String commonText = "常用份量 · 1" + food.portion() + " ≈ " + Ui.number(food.grams())
+                    + " g · " + portionNum + " kcal";
+            panel.addView(ui.text(highlightTrailingNumber(commonText, portionNum, 1.28f), 14, ui.muted, false));
+            ui.gap(panel, 14);
+            LinearLayout readout = ui.column();
+            readout.setBackground(new LiquidGlass.GlassDrawable(ui, LiquidGlass.Tier.FIELD, 16));
+            ui.pad(readout, 14, 12);
+            TextView estimate = ui.text("", 15, ui.muted, false);
+            estimate.setGravity(Gravity.CENTER_HORIZONTAL);
             estimate.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-            calculator.addView(estimate);
-            ui.gap(calculator, 10);
+            readout.addView(estimate, new LinearLayout.LayoutParams(-1, -2));
+            panel.addView(readout);
+            ui.gap(panel, 14);
             EditText portion = ui.field("份数", "1", NUMBER, 14);
             EditText grams = ui.field("克数", Ui.number(food.grams()), NUMBER, 14);
-            calculator.addView(ui.text("份量（" + food.portion() + "）", 14, ui.ink, true));
-            calculator.addView(portion);
-            ui.gap(calculator, 9);
-            calculator.addView(ui.text("可食重量（g）", 14, ui.ink, true));
-            calculator.addView(grams);
+            panel.addView(ui.text("份量（" + food.portion() + "）", 14, ui.ink, true));
+            ui.gap(panel, 4);
+            panel.addView(portion);
+            ui.gap(panel, 10);
+            panel.addView(ui.text("可食重量（g）", 14, ui.ink, true));
+            ui.gap(panel, 4);
+            panel.addView(grams);
             boolean[] changing = {false};
             updateEstimate(estimate, food, food.grams());
             ui.watch(grams, input -> {
@@ -293,12 +384,13 @@ final class FoodPage {
                     changing[0] = false;
                 }
             });
-            ui.addCard(body, calculator);
+            ui.addCard(body, panel);
         });
     }
 
     private void updateEstimate(TextView view, FoodCatalog.Food food, double weight) {
-        view.setText(app.getString(R.string.food_estimate, Ui.number(food.calories(weight))));
+        String num = Ui.number(food.calories(weight));
+        view.setText(ui.kcalSpan(app.getString(R.string.food_estimate, num), num, 2.25f));
     }
 
     private void startCamera() {
@@ -394,7 +486,7 @@ final class FoodPage {
             preview.setImageDrawable(null);
             if (!sending[0]) photo.recycle();
         });
-        dialog.show();
+        ui.showDialog(dialog);
     }
 
     private void identify(Vision.Config config, Bitmap photo) {
@@ -422,9 +514,9 @@ final class FoodPage {
 
     private void chooseCandidate() {
         String[] names = pendingCandidates.toArray(new String[0]);
-        new AlertDialog.Builder(app).setTitle("选择一种食物")
+        ui.showDialog(new AlertDialog.Builder(app).setTitle("选择一种食物")
                 .setItems(names, (dialog, index) -> selectCandidate(names[index]))
-                .setNegativeButton("取消", null).show();
+                .setNegativeButton("取消", null).create());
     }
 
     private void selectCandidate(String name) {
@@ -432,7 +524,9 @@ final class FoodPage {
         FoodCatalog.Food exact = catalog.exact(name);
         if (exact != null) {
             candidate = null;
-            detail(exact, name);
+            String id = "foodDetail/" + exact.name();
+            app.resetSecondaryScroll(id);
+            detail(exact, name, app.returnTo(MainActivity.Tab.FOOD, "food", this::show));
         } else {
             candidate = name;
             category = Category.FOOD;

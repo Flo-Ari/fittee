@@ -10,6 +10,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -41,7 +42,10 @@ final class TrainingPage {
     private String sessionId;
     private boolean analysis;
     private String filter = "";
+    private int filterScrollX;
+    private Training.Exercise historyExercise;
     private Bundle oldState;
+    AlertDialog activeDialog;
 
     TrainingPage(MainActivity app, Ui ui, Bundle state) {
         this.app = app;
@@ -54,6 +58,9 @@ final class TrainingPage {
         if (sessionId != null && currentSession() == null) resetSession();
         analysis = state.getBoolean("trainingAnalysis");
         filter = state.getString("exerciseFilter", "");
+        filterScrollX = Math.max(0, state.getInt("exerciseFilterScrollX", 0));
+        String history = state.getString("historyExercise");
+        if (history != null) historyExercise = Training.Exercise.valueOf(history);
         if (state.containsKey("draftDate")) oldState = state;
     }
 
@@ -99,11 +106,29 @@ final class TrainingPage {
         if (selectedEnd != null) state.putString("trainingEnd", selectedEnd.toString());
         state.putBoolean("trainingAnalysis", analysis);
         state.putString("exerciseFilter", filter);
+        state.putInt("exerciseFilterScrollX", filterScrollX);
+        if (historyExercise != null) state.putString("historyExercise", historyExercise.name());
     }
 
     void resume(String page) {
+        if (page == null) return;
         String prefix = "exercise/";
-        if (page != null && page.startsWith(prefix)) history(Training.Exercise.valueOf(page.substring(prefix.length())));
+        if (page.startsWith(prefix)) {
+            history(Training.Exercise.valueOf(page.substring(prefix.length())),
+                    app.returnTo(MainActivity.Tab.TRAINING, "analysis", this::library));
+        } else if (page.startsWith("session/") && historyExercise != null && analysis) {
+            Training.Exercise exercise = historyExercise;
+            Runnable back = app.returnTo(MainActivity.Tab.TRAINING, "analysis", this::library);
+            history(exercise, back);
+            resumeSession(page, MainActivity.Tab.TRAINING, "exercise/" + exercise.name(), () -> history(exercise, back));
+        }
+    }
+
+    void resumeSession(String page, MainActivity.Tab tab, String origin, Runnable showOrigin) {
+        String prefix = "session/";
+        if (page == null || !page.startsWith(prefix)) return;
+        Training.Session session = findSession(page.substring(prefix.length()));
+        if (session != null) session(session, app.returnTo(tab, origin, showOrigin));
     }
 
     private Training.Session currentSession() {
@@ -146,16 +171,16 @@ final class TrainingPage {
         LinearLayout hit = ui.row();
         hit.setLayoutParams(new LinearLayout.LayoutParams(-2, ui.dp(44)));
         hit.setGravity(Gravity.CENTER);
-        ui.pad(hit, 9, 0);
+        ui.pad(hit, 12, 0);
         ImageView clock = new ImageView(app);
         clock.setImageResource(R.drawable.fitness_clock);
         clock.setColorFilter(ui.ink);
         clock.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        hit.addView(clock, new LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)));
-        ui.gap(hit, 4);
-        hit.addView(ui.text(app.getString(R.string.training_timing_action), 14, ui.ink, true));
+        hit.addView(clock, new LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)));
+        ui.gap(hit, 5);
+        hit.addView(ui.text(app.getString(R.string.training_timing_action), 13, ui.ink, true));
         hit.setContentDescription(app.getString(R.string.training_timing));
-        ui.click(hit, ui.sage, 12, 0, open);
+        ui.clickGlass(hit, LiquidGlass.Tier.HEADER_PILL, -1, false, open);
         return hit;
     }
 
@@ -180,20 +205,25 @@ final class TrainingPage {
     }
 
     private void editTime(Training.Session session, Runnable historyBack) {
+        String originPage = app.page;
+        int anchorScroll = app.currentScrollY();
         Timing[] choice = {timing(session)};
         LinearLayout form = ui.column();
-        ui.pad(form, 20, 8);
+        ui.pad(form, 20, 10);
         TextView date = ui.chip("", false, () -> {});
         form.addView(date);
-        ui.gap(form, 8);
+        ui.gap(form, 10);
         LinearLayout times = ui.row();
+        times.setBaselineAligned(false);
         TextView start = ui.button("", ui.forest, Color.WHITE, () -> {});
         TextView end = ui.button("", ui.sage, ui.ink, () -> {});
-        ui.pad(start, 4, 8);
-        ui.pad(end, 4, 8);
-        times.addView(start, new LinearLayout.LayoutParams(0, -2, 1));
-        ui.gap(times, 8);
-        times.addView(end, new LinearLayout.LayoutParams(0, -2, 1));
+        ui.pad(start, 6, 8);
+        ui.pad(end, 6, 8);
+        LinearLayout.LayoutParams startParams = new LinearLayout.LayoutParams(0, -1, 1);
+        LinearLayout.LayoutParams endParams = new LinearLayout.LayoutParams(0, -1, 1);
+        endParams.setMarginStart(ui.dp(8));
+        times.addView(start, startParams);
+        times.addView(end, endParams);
         form.addView(times);
         Runnable refresh = () -> {
             date.setText(choice[0].date().toString());
@@ -215,7 +245,7 @@ final class TrainingPage {
         }));
         refresh.run();
         if (session != null) {
-            ui.gap(form, 6);
+            ui.gap(form, 8);
             ui.note(form, session.exercises().size() + " 个动作 · " + session.setCount() + " 个正式组");
         }
         var builder = new AlertDialog.Builder(app).setTitle(R.string.training_timing).setView(form)
@@ -227,7 +257,11 @@ final class TrainingPage {
             });
         }
         AlertDialog dialog = builder.create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+        activeDialog = dialog;
+        dialog.setOnDismissListener(ignored -> {
+            if (activeDialog == dialog) activeDialog = null;
+        });
+        ui.showDialog(dialog, () -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             Timing selected = choice[0];
             if (session == null) {
                 selectedDate = selected.date();
@@ -237,11 +271,13 @@ final class TrainingPage {
                 var updated = new Training.Session(session.id(), selected.date(), session.savedAt(),
                         selected.start(), selected.end(), session.exercises());
                 if (!app.save(app.store.data().withSession(updated))) return;
-                if (historyBack != null) session(updated, historyBack);
+                if (historyBack != null) {
+                    app.rememberScroll(originPage, anchorScroll);
+                    session(updated, historyBack);
+                }
             }
             dialog.dismiss();
         }));
-        dialog.show();
     }
 
     private void pickDate(LocalDate current, Consumer<LocalDate> apply) {
@@ -262,23 +298,35 @@ final class TrainingPage {
     private void filters(LinearLayout body) {
         HorizontalScrollView scroll = new HorizontalScrollView(app);
         scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> filterScrollX = Math.max(0, x));
         LinearLayout row = ui.row();
-        filterChip(scroll, row, "", "全部");
-        filterChip(scroll, row, "favorite", "收藏");
+        TextView activeChip = null;
+        activeChip = addFilterChip(row, "", "全部", activeChip);
+        activeChip = addFilterChip(row, "favorite", "收藏", activeChip);
         for (Training.Part part : Training.Part.values()) {
-            if (part != Training.Part.ARMS) filterChip(scroll, row, part.name(), part.label);
+            if (part != Training.Part.ARMS) activeChip = addFilterChip(row, part.name(), part.label, activeChip);
         }
         scroll.addView(row);
         body.addView(scroll);
-        ui.gap(body, 8);
+        TextView reveal = activeChip;
+        if (filterScrollX > 0) {
+            scroll.post(() -> scroll.scrollTo(filterScrollX, 0));
+        } else if (reveal != null && !filter.isEmpty()) {
+            scroll.post(() -> scroll.scrollTo(Math.max(0, reveal.getRight() - scroll.getWidth()), 0));
+        }
+        ui.gap(body, 10);
     }
 
-    private void filterChip(HorizontalScrollView scroll, LinearLayout row, String key, String label) {
+    private TextView addFilterChip(LinearLayout row, String key, String label, TextView activeChip) {
         if (row.getChildCount() > 0) ui.gap(row, 6);
-        TextView chip = ui.chip(label, key.equals(filter), () -> { filter = key; library(); });
+        TextView chip = ui.chip(label, key.equals(filter), () -> {
+            if (key.equals(filter)) return;
+            filter = key;
+            app.resetScroll("library");
+            library();
+        });
         row.addView(chip);
-        if (!key.isEmpty() && key.equals(filter)) scroll.post(() -> scroll.scrollTo(
-                Math.max(0, chip.getRight() - scroll.getWidth()), 0));
+        return key.equals(filter) ? chip : activeChip;
     }
 
     private void cards(LinearLayout body) {
@@ -290,34 +338,46 @@ final class TrainingPage {
                     : exercise.parts.contains(Training.Part.valueOf(filter)))) visible.add(exercise);
         }
         if (visible.isEmpty()) ui.note(body, "还没有收藏的动作");
-        for (int i = 0; i < visible.size(); i += 2) {
+        for (int i = 0; i < visible.size(); i += 3) {
             LinearLayout row = ui.row();
-            row.setGravity(Gravity.TOP);
-            for (int j = i; j < Math.min(i + 2, visible.size()); j++) {
+            row.setBaselineAligned(false);
+            int rowEnd = Math.min(i + 3, visible.size());
+            for (int j = i; j < rowEnd; j++) {
                 Training.Exercise exercise = visible.get(j);
-                if (j > i) ui.gap(row, 8);
-                LinearLayout card = ui.card();
-                ui.pad(card, 11, 10);
+                LinearLayout card = ui.compactCard();
+                card.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+                FrameLayout well = new FrameLayout(app);
+                well.setBackground(new LiquidGlass.GlassDrawable(ui, LiquidGlass.Tier.FIELD, 12));
                 ExerciseArt art = new ExerciseArt(app, exercise, ui);
-                art.setBackground(ui.shape(ui.sage, 11, 0));
-                card.addView(art, new LinearLayout.LayoutParams(-1, ui.dp(79)));
-                ui.gap(card, 4);
-                LinearLayout title = ui.row();
-                title.addView(ui.text(exercise.label, 15, ui.ink, true), new LinearLayout.LayoutParams(0, -2, 1));
+                well.addView(art, new FrameLayout.LayoutParams(ui.dp(36), ui.dp(36), Gravity.CENTER));
                 if (favorites.contains(exercise)) {
-                    ui.gap(title, 4);
-                    TextView star = ui.text("★", 16, ui.accent, true);
+                    TextView star = ui.text("★", 12, ui.starActive, true);
                     star.setContentDescription("已收藏");
-                    title.addView(star);
+                    star.setPadding(0, ui.dp(2), ui.dp(5), 0);
+                    well.addView(star, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
                 }
-                card.addView(title);
-                ui.note(card, exercise.partLabels);
-                ui.click(card, ui.surface, 16, ui.line, () -> record(exercise, currentSession(), null));
-                row.addView(card, new LinearLayout.LayoutParams(0, -2, 1));
+                card.addView(well, new LinearLayout.LayoutParams(-1, ui.dp(48)));
+                ui.gap(card, 6);
+                TextView name = ui.text(exercise.label, 12, ui.ink, true);
+                name.setGravity(Gravity.CENTER_HORIZONTAL);
+                name.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+                name.setLineSpacing(ui.dp(1), 1f);
+                card.addView(name, new LinearLayout.LayoutParams(-1, -2));
+                ui.gap(card, 2);
+                TextView parts = ui.text(exercise.partLabels, 11, ui.muted, false);
+                parts.setGravity(Gravity.CENTER_HORIZONTAL);
+                parts.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+                card.addView(parts, new LinearLayout.LayoutParams(-1, -2));
+                ui.clickGlass(card, LiquidGlass.Tier.CARD_COMPACT, 18, false,
+                        () -> record(exercise, currentSession(), null));
+                LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, -1, 1);
+                if (j > i) slot.setMarginStart(ui.dp(8));
+                row.addView(card, slot);
             }
-            if (row.getChildCount() == 1) {
-                ui.gap(row, 8);
-                row.addView(new View(app), new LinearLayout.LayoutParams(0, 1, 1));
+            for (int pad = rowEnd - i; pad < 3; pad++) {
+                LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, -1, 1);
+                slot.setMarginStart(ui.dp(8));
+                row.addView(new View(app), slot);
             }
             body.addView(row);
             ui.gap(body, 8);
@@ -325,6 +385,8 @@ final class TrainingPage {
     }
 
     private void record(Training.Exercise exercise, Training.Session session, Runnable historyBack) {
+        String originPage = app.page;
+        int anchorScroll = app.currentScrollY();
         Timing time = session == null ? timing(null) : new Timing(session.date(), session.start(), session.end());
         String id = session == null ? UUID.randomUUID().toString() : session.id();
         List<Training.ExerciseLog> logs = session == null ? List.of() : session.exercises();
@@ -356,32 +418,50 @@ final class TrainingPage {
         ui.gap(form, 8);
         LinearLayout groups = ui.column();
         form.addView(groups);
-        List<GroupFields> inputs = new ArrayList<>();
-        if (existing.isEmpty()) addGroup(groups, inputs, exercise, null, 1);
+        List<SetFields> inputs = new ArrayList<>();
+        if (existing.isEmpty()) addSet(groups, inputs, exercise, null);
         else {
-            int first = 0;
-            while (first < existing.size()) {
-                Training.SetRecord set = existing.get(first);
-                int next = first + 1;
-                while (next < existing.size() && set.equals(existing.get(next))) next++;
-                addGroup(groups, inputs, exercise, set, next - first);
-                first = next;
+            for (Training.SetRecord set : existing) {
+                addSet(groups, inputs, exercise, set);
             }
         }
-        form.addView(ui.button("添加不同正式组", false, () -> {
-            if (inputs.size() < MAX_SETS) addGroup(groups, inputs, exercise, null, 1);
+        renumberSets(inputs);
+        // Clear visual gap between set cards and the add button.
+        ui.gap(form, 14);
+        form.addView(ui.button("添加正式组", false, () -> {
+            if (inputs.size() >= MAX_SETS) {
+                app.toast("每个动作最多 200 组");
+                return;
+            }
+            addSet(groups, inputs, exercise, null);
+            renumberSets(inputs);
+            scroll.post(() -> scroll.smoothScrollBy(0, ui.dp(140)));
         }));
         var builder = new AlertDialog.Builder(app).setCustomTitle(title).setView(scroll)
                 .setNegativeButton("取消", null).setPositiveButton("保存记录", null);
         if (!exercise.legacy) builder.setNeutralButton("☆", null);
         AlertDialog dialog = builder.create();
+        activeDialog = dialog;
         dialog.setOnDismissListener(ignored -> {
+            if (activeDialog == dialog) activeDialog = null;
+            app.hideKeyboard();
+            app.rememberScroll(originPage, anchorScroll);
             if (historyBack == null) library();
             else session(findSession(id), historyBack);
         });
-        dialog.setOnShowListener(ignored -> {
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                    | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        ui.showDialog(dialog, () -> {
             TextView star = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
-            if (!exercise.legacy) {
+            if (!exercise.legacy && star != null) {
+                star.setBackground(LiquidGlass.borderlessRipple(ui));
+                star.setMinWidth(ui.dp(48));
+                star.setMinimumWidth(ui.dp(48));
+                star.setMinHeight(ui.dp(48));
+                star.setMinimumHeight(ui.dp(48));
+                star.setPadding(0, 0, 0, 0);
                 updateFavorite(star, exercise);
                 star.setOnClickListener(view -> {
                     if (app.save(app.store.data().toggleExercise(exercise))) updateFavorite(star, exercise);
@@ -389,15 +469,9 @@ final class TrainingPage {
             }
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
                 List<Training.SetRecord> sets = new ArrayList<>();
-                for (GroupFields fields : inputs) {
+                for (SetFields fields : inputs) {
                     try {
-                        int count = fields.quantity();
-                        if (sets.size() + count > MAX_SETS) {
-                            fields.count.setError("每个动作最多 200 组");
-                            return;
-                        }
-                        Training.SetRecord set = fields.read(exercise.kind);
-                        for (int i = 0; i < count; i++) sets.add(set);
+                        sets.add(fields.read(exercise.kind));
                     } catch (IllegalArgumentException invalid) {
                         return;
                     }
@@ -421,11 +495,6 @@ final class TrainingPage {
                 }
             });
         });
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
-                    | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        }
-        dialog.show();
     }
 
     private static String endText(LocalTime start, LocalTime end) {
@@ -435,87 +504,121 @@ final class TrainingPage {
     private void updateFavorite(TextView star, Training.Exercise exercise) {
         boolean favorite = app.store.data().favoriteExercises().contains(exercise);
         star.setText(favorite ? "★" : "☆");
-        star.setTextColor(favorite ? ui.accent : ui.muted);
+        star.setTextColor(favorite ? ui.starActive : ui.muted);
         star.setTextSize(24);
         star.setSelected(favorite);
         star.setContentDescription((favorite ? "取消收藏 " : "收藏 ") + exercise.label);
     }
 
-    private void addGroup(LinearLayout groups, List<GroupFields> inputs, Training.Exercise exercise,
-                          Training.SetRecord initial, int count) {
-        GroupFields fields = new GroupFields(exercise.kind, initial, count);
-        LinearLayout card = ui.card();
-        LinearLayout row = ui.row();
-        row.addView(ui.text("正式组", 15, ui.ink, true), new LinearLayout.LayoutParams(0, -2, 1));
-        row.addView(ui.chip("移除", false, () -> {
-            if (inputs.size() > 1) {
-                inputs.remove(fields);
+    private void addSet(LinearLayout groups, List<SetFields> inputs, Training.Exercise exercise,
+                        Training.SetRecord initial) {
+        LinearLayout card = ui.compactCard();
+        ui.pad(card, 12, 10);
+        LinearLayout header = ui.row();
+        TextView heading = ui.text("", 15, ui.ink, true);
+        header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        SetFields[] holder = new SetFields[1];
+        LinearLayout remove = ui.borderlessIcon(new Ui.Glyph(app, "close", ui.muted), 44, "", () -> {
+            if (inputs.size() > 1 && holder[0] != null) {
+                inputs.remove(holder[0]);
                 groups.removeView(card);
+                renumberSets(inputs);
             }
-        }));
-        card.addView(row);
+        });
+        header.addView(remove, new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)));
+        card.addView(header);
+        SetFields fields = new SetFields(exercise.kind, initial, heading, remove);
+        holder[0] = fields;
         fields.render(card);
         inputs.add(fields);
-        groups.addView(card);
-        ui.gap(card, 5);
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, -2);
+        cardParams.bottomMargin = ui.dp(10);
+        groups.addView(card, cardParams);
     }
 
-    private final class GroupFields {
-        final EditText count;
+    private static void renumberSets(List<SetFields> inputs) {
+        boolean canRemove = inputs.size() > 1;
+        for (int i = 0; i < inputs.size(); i++) {
+            SetFields item = inputs.get(i);
+            String numberLabel = "第" + (i + 1) + "组";
+            item.heading.setText(numberLabel);
+            item.remove.setContentDescription("移除" + numberLabel);
+            item.remove.setEnabled(canRemove);
+            item.remove.setAlpha(canRemove ? 1f : 0.3f);
+        }
+    }
+
+    private final class SetFields {
+        final TextView heading;
+        final View remove;
+        final String firstLabel;
+        final String secondLabel;
+        final String minutesLabel;
+        final String secondsLabel;
         final EditText first;
         final EditText second;
         final EditText minutes;
         final EditText seconds;
 
-        GroupFields(Training.Kind kind, Training.SetRecord initial, int quantity) {
-            count = ui.field("组数", Integer.toString(quantity), INTEGER, 3);
+        SetFields(Training.Kind kind, Training.SetRecord initial, TextView heading, View remove) {
+            this.heading = heading;
+            this.remove = remove;
             if (kind == Training.Kind.WEIGHT || kind == Training.Kind.BODYWEIGHT) {
                 Training.WorkSet work = (Training.WorkSet) initial;
                 String weight = work == null ? "" : Ui.weight(work.kg());
-                first = ui.field(kind == Training.Kind.BODYWEIGHT ? "外加重量（kg）" : "重量（kg）", weight, NUMBER, 16);
-                second = ui.field("次数", work == null ? "" : Integer.toString(work.reps()), INTEGER, 3);
+                firstLabel = kind == Training.Kind.BODYWEIGHT ? "外加重量（kg）" : "重量（kg）";
+                secondLabel = "次数";
+                minutesLabel = null;
+                secondsLabel = null;
+                first = centeredField(weight, NUMBER, 16);
+                second = centeredField(work == null ? "" : Integer.toString(work.reps()), INTEGER, 3);
                 minutes = null;
                 seconds = null;
             } else {
                 Training.InclineSet incline = kind == Training.Kind.INCLINE ? (Training.InclineSet) initial : null;
                 Training.TimedSet timed = incline != null ? incline.duration()
                         : kind == Training.Kind.INCLINE ? null : (Training.TimedSet) initial;
+                firstLabel = kind == Training.Kind.INCLINE ? "坡度（%）" : null;
+                secondLabel = kind == Training.Kind.INCLINE ? "速度（km/h）" : null;
                 first = kind == Training.Kind.INCLINE
-                        ? ui.field("坡度（%）", incline == null ? "" : Ui.weight(incline.grade()), NUMBER, 16) : null;
+                        ? centeredField(incline == null ? "" : Ui.weight(incline.grade()), NUMBER, 16) : null;
                 second = kind == Training.Kind.INCLINE
-                        ? ui.field("速度（km/h）", incline == null ? "" : Ui.weight(incline.speed()), NUMBER, 16) : null;
+                        ? centeredField(incline == null ? "" : Ui.weight(incline.speed()), NUMBER, 16) : null;
                 boolean ellipse = kind == Training.Kind.ELLIPTICAL;
-                minutes = ui.field("分钟", timed == null ? "" : ellipse ? Ui.number(timed.seconds() / 60d)
+                minutesLabel = "分钟";
+                secondsLabel = ellipse ? null : "秒";
+                minutes = centeredField(timed == null ? "" : ellipse ? Ui.number(timed.seconds() / 60d)
                         : Integer.toString(timed.seconds() / 60), ellipse ? NUMBER : INTEGER, 8);
-                seconds = ellipse ? null : ui.field("秒", timed == null ? "" : Integer.toString(timed.seconds() % 60), INTEGER, 2);
+                seconds = ellipse ? null : centeredField(timed == null ? "" : Integer.toString(timed.seconds() % 60), INTEGER, 2);
             }
+        }
+
+        private EditText centeredField(String initial, int type, int maxLength) {
+            EditText input = ui.field("", initial, type, maxLength);
+            input.setGravity(Gravity.CENTER);
+            input.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+            return input;
         }
 
         void render(LinearLayout card) {
-            LinearLayout row = ui.row();
-            field(row, count);
-            if (first != null && minutes == null) {
-                field(row, first);
-                field(row, second);
+            if (minutes == null) {
+                LinearLayout row = ui.row();
+                field(row, firstLabel, first);
+                field(row, secondLabel, second);
+                card.addView(row);
+                return;
             }
-            card.addView(row);
-            if (minutes == null) return;
             if (first != null) {
                 LinearLayout incline = ui.row();
-                field(incline, first);
-                field(incline, second);
-                ui.gap(card, 5);
+                field(incline, firstLabel, first);
+                field(incline, secondLabel, second);
                 card.addView(incline);
+                ui.gap(card, 6);
             }
             LinearLayout time = ui.row();
-            field(time, minutes);
-            if (seconds != null) field(time, seconds);
-            ui.gap(card, 5);
+            field(time, minutesLabel, minutes);
+            if (seconds != null) field(time, secondsLabel, seconds);
             card.addView(time);
-        }
-
-        int quantity() {
-            return (int) value(count, 1, MAX_SETS, true, false);
         }
 
         Training.SetRecord read(Training.Kind kind) {
@@ -542,15 +645,17 @@ final class TrainingPage {
         }
     }
 
-    private void field(LinearLayout row, EditText input) {
-        if (row.getChildCount() > 0) ui.gap(row, 4);
-        // A separate label stays visible after a value is entered.
+    private void field(LinearLayout row, String title, EditText input) {
+        if (row.getChildCount() > 0) ui.gap(row, 8);
         LinearLayout column = ui.column();
-        TextView label = ui.text(input.getHint(), 12, ui.muted, false);
+        TextView label = ui.text(title, 12, ui.muted, false);
+        label.setGravity(Gravity.CENTER_HORIZONTAL);
+        label.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
         if (input.getId() == View.NO_ID) input.setId(View.generateViewId());
         label.setLabelFor(input.getId());
-        column.addView(label);
-        column.addView(input);
+        column.addView(label, new LinearLayout.LayoutParams(-1, -2));
+        ui.gap(column, 4);
+        column.addView(input, new LinearLayout.LayoutParams(-1, -2));
         row.addView(column, new LinearLayout.LayoutParams(0, -2, 1));
     }
 
@@ -574,7 +679,10 @@ final class TrainingPage {
         if (recorded.isEmpty()) ui.note(body, "记录训练后，这里会显示动作趋势。");
         for (Training.Exercise exercise : recorded) {
             LinearLayout card = ui.card();
-            TextView title = ui.chip(exercise.label + " ›", false, () -> history(exercise));
+            TextView title = ui.chip(exercise.label + " ›", false, () -> {
+                app.resetSecondaryScroll("exercise/" + exercise.name());
+                history(exercise, app.returnTo(MainActivity.Tab.TRAINING, "analysis", this::library));
+            });
             title.setGravity(Gravity.CENTER_VERTICAL);
             card.addView(title);
             charts(card, exercise, Training.history(sessions, exercise));
@@ -582,8 +690,10 @@ final class TrainingPage {
         }
     }
 
-    private void history(Training.Exercise exercise) {
-        app.screen("exercise/" + exercise.name(), exercise.label, exercise.partLabels, this::library, body -> {
+    private void history(Training.Exercise exercise, Runnable back) {
+        historyExercise = exercise;
+        String id = "exercise/" + exercise.name();
+        app.screen(id, exercise.label, exercise.partLabels, back, body -> {
             List<Training.History> history = Training.history(app.store.data().sessions(), exercise);
             charts(body, exercise, history);
             ui.heading(body, "历史记录");
@@ -594,7 +704,11 @@ final class TrainingPage {
                 if (point.unweighted() != null) ui.note(card, "无负重最多 · " + point.unweighted().reps() + " 次");
                 if (point.heaviest() != null) ui.note(card, "最重组 · " + describe(exercise, point.heaviest()));
                 addSets(card, point.log());
-                ui.click(card, ui.surface, 16, ui.line, () -> session(point.session(), () -> history(exercise)));
+                ui.clickGlass(card, LiquidGlass.Tier.CARD, 20, true, () -> {
+                    app.resetSecondaryScroll("session/" + point.session().id());
+                    session(point.session(), app.returnTo(MainActivity.Tab.TRAINING, id,
+                            () -> history(exercise, back)));
+                });
                 ui.addCard(body, card);
             }
         });
@@ -623,13 +737,13 @@ final class TrainingPage {
             back.run();
             return;
         }
-        app.screen("session", "训练记录", sessionTime(session) + " · " + session.setCount() + " 个正式组",
+        app.screen("session/" + session.id(), "训练记录", sessionTime(session) + " · " + session.setCount() + " 个正式组",
                 back, timingButton(() -> editTime(session, back)), body -> {
             for (Training.ExerciseLog log : session.exercises()) {
                 LinearLayout card = ui.card();
                 ui.heading(card, log.exercise().label + " · " + log.sets().size() + " 组");
                 addSets(card, log);
-                ui.click(card, ui.surface, 16, ui.line, () -> record(log.exercise(), session, back));
+                ui.clickGlass(card, LiquidGlass.Tier.CARD, 20, true, () -> record(log.exercise(), session, back));
                 ui.addCard(body, card);
             }
             body.addView(ui.button("继续这次训练", false, () -> {
@@ -638,15 +752,15 @@ final class TrainingPage {
                 analysis = false;
                 app.switchTab(MainActivity.Tab.TRAINING);
             }));
-            ui.gap(body, 6);
-            body.addView(ui.button("删除这次训练", ui.paper, ui.rust, () -> new AlertDialog.Builder(app)
+            ui.gap(body, 8);
+            body.addView(ui.button("删除这次训练", ui.paper, ui.rust, () -> ui.showDialog(new AlertDialog.Builder(app)
                     .setTitle("删除这次训练？").setMessage("这次训练的所有正式组将从历史移除。")
                     .setNegativeButton("取消", null).setPositiveButton("删除", (dialog, which) -> {
                         if (app.save(app.store.data().withoutSession(session.id()))) {
                             if (session.id().equals(sessionId)) resetSession();
                             back.run();
                         }
-                    }).show()));
+                    }).create())));
         });
     }
 
@@ -662,7 +776,7 @@ final class TrainingPage {
 
     private void addSets(LinearLayout target, Training.ExerciseLog log) {
         for (int index = 0; index < log.sets().size(); index++) {
-            ui.note(target, "第 " + (index + 1) + " 组  ·  " + describe(log.exercise(), log.sets().get(index)));
+            ui.note(target, "第" + (index + 1) + "组 · " + describe(log.exercise(), log.sets().get(index)));
         }
     }
 

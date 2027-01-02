@@ -94,7 +94,8 @@ final class EnergyCalculator {
     }
 
     private TextView result() {
-        TextView result = ui.text("", 23, ui.accent, true);
+        TextView result = ui.text("", 15, ui.muted, false);
+        result.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
         result.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         return result;
     }
@@ -136,13 +137,15 @@ final class EnergyCalculator {
             try {
                 double kcal = estimate.getAsDouble();
                 app.hideKeyboard();
-                result.setText(app.getString(format, Ui.number(kcal)));
+                String num = Ui.number(kcal);
+                result.setText(ui.kcalSpan(app.getString(format, num), num, 2.25f));
             } catch (IllegalArgumentException invalid) {
                 result.setText("");
                 if (invalid.getMessage() != null) app.toast(invalid.getMessage());
             }
         }));
-        card.addView(result);
+        ui.gap(card, 10);
+        card.addView(result, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private void source(LinearLayout card, String label, String url) {
