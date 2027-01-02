@@ -195,13 +195,20 @@ public final class MainActivity extends NativeActivity {
                 else startActivity(drive);
             }
             case "photo" -> {
-                cameraPath = first;
                 File photo = new File(first);
+                if (!photo.createNewFile()) throw new IOException();
                 Uri uri = AppFiles.uri(this, AppFiles.PHOTO, photo.getName());
                 Intent capture = new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, uri)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                 capture.setClipData(ClipData.newRawUri(photo.getName(), uri));
-                startActivityForResult(capture, CAMERA);
+                try {
+                    cameraPath = first;
+                    startActivityForResult(capture, CAMERA);
+                } catch (RuntimeException error) {
+                    cameraPath = null;
+                    Files.deleteIfExists(photo.toPath());
+                    throw error;
+                }
             }
             case "install" -> {
                 if (!getPackageManager().canRequestPackageInstalls()) {
@@ -402,16 +409,19 @@ public final class MainActivity extends NativeActivity {
             String path = cameraPath;
             cameraPath = null;
             if (path == null) return;
+            File photo = new File(path);
+            revokeUriPermission(AppFiles.uri(this, AppFiles.PHOTO, photo.getName()),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             if (result == RESULT_OK) {
                 files.execute(() -> {
                     try {
-                        emit("photo", PlatformCamera.prepare(new File(path)).getAbsolutePath());
+                        emit("photo", PlatformCamera.prepare(photo).getAbsolutePath());
                     } catch (Exception error) {
                         emit("error", "photo");
                     }
                 });
             } else {
-                new File(path).delete();
+                photo.delete();
             }
             return;
         }

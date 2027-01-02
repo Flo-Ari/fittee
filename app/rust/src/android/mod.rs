@@ -420,6 +420,7 @@ struct Fittee {
     photo: Option<PathBuf>,
     photo_texture: Option<egui::TextureHandle>,
     vision: VisionConfig,
+    vision_draft: VisionConfig,
     vision_problem: bool,
     vision_busy: bool,
     predictions: Vec<String>,
@@ -567,6 +568,7 @@ impl Fittee {
             photo: None,
             photo_texture: None,
             vision: vision.ok().flatten().unwrap_or_default(),
+            vision_draft: VisionConfig::default(),
             vision_problem,
             vision_busy: false,
             predictions: Vec::new(),
@@ -578,6 +580,7 @@ impl Fittee {
         {
             app.grams = food.grams.to_string();
         }
+        app.vision_draft = app.vision.clone();
         app.style(ctx);
         app.check_updates(ctx);
         app
@@ -717,6 +720,9 @@ impl Fittee {
 
     fn open(&mut self, page: Page) {
         self.editor.close(&self.platform);
+        if page == Page::Settings(SettingsPage::Vision) {
+            self.vision_draft = self.vision.clone();
+        }
         self.nav.stacks[self.nav.tab as usize].push(page);
         self.dirty();
     }

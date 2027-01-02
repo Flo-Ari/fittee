@@ -390,9 +390,9 @@ impl Fittee {
                 ui.weak("无法读取旧配置，可检查设备密钥后重试或重新填写。");
             }
             for (label, input, kind) in [
-                ("HTTPS 服务地址", &mut self.vision.address, "text"),
-                ("API 密钥", &mut self.vision.key, "secret"),
-                ("视觉模型", &mut self.vision.model, "text"),
+                ("HTTPS 服务地址", &mut self.vision_draft.address, "text"),
+                ("API 密钥", &mut self.vision_draft.key, "secret"),
+                ("视觉模型", &mut self.vision_draft.model, "text"),
             ] {
                 ui.weak(label);
                 self.editor
@@ -400,11 +400,12 @@ impl Fittee {
             }
             ui.horizontal_wrapped(|ui| {
                 if ui.button("保存配置").clicked() {
-                    let valid = self.vision.endpoint();
+                    let valid = self.vision_draft.endpoint();
                     if self.report(valid).is_some() {
-                        match serde_json::to_string(&self.vision) {
+                        match serde_json::to_string(&self.vision_draft) {
                             Ok(value) if self.platform.call("vault-save", &value, "") == "ok" => {
                                 self.editor.close(&self.platform);
+                                self.vision = self.vision_draft.clone();
                                 self.vision_problem = false;
                                 self.message = Some("配置已保存".into());
                             }
@@ -423,6 +424,7 @@ impl Fittee {
         if ui.button("清除").clicked() {
             if self.platform.get("vault-clear") == "ok" {
                 self.vision = VisionConfig::default();
+                self.vision_draft = VisionConfig::default();
                 self.vision_problem = false;
                 self.dismiss();
             } else {
