@@ -972,7 +972,19 @@ impl eframe::App for Fittee {
         let physical: Insets =
             serde_json::from_str(&self.platform.get("insets")).unwrap_or_default();
         let [top, bottom, left, right] = physical.for_surface(ctx);
-        if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+        if ctx.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key {
+                        key: egui::Key::Escape | egui::Key::BrowserBack,
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    }
+                )
+            })
+        }) {
             self.back();
         }
         if let Some(start) = self.nav_dirty {
