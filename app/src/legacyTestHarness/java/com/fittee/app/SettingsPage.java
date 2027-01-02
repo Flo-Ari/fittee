@@ -22,7 +22,7 @@ final class SettingsPage {
     private static final int EXPORT = 42;
     private static final int IMPORT = 43;
     private static final int INSTALL_PERMISSION = 44;
-    private final MainActivity app;
+    private final LegacyActivity app;
     private final Ui ui;
     private final Updates updates;
     private final String installedVersion;
@@ -33,7 +33,7 @@ final class SettingsPage {
     private boolean updateBusy;
     private String updateStatus = "尚未检查";
 
-    SettingsPage(MainActivity app, Ui ui) throws Exception {
+    SettingsPage(LegacyActivity app, Ui ui) throws Exception {
         this.app = app;
         this.ui = ui;
         updates = new Updates(app);
@@ -62,7 +62,7 @@ final class SettingsPage {
 
     private void openSecondary(String id, java.util.function.Consumer<Runnable> open) {
         app.resetSecondaryScroll(id);
-        open.accept(app.returnTo(MainActivity.Tab.SETTINGS, "settings", this::show));
+        open.accept(app.returnTo(LegacyActivity.Tab.SETTINGS, "settings", this::show));
     }
 
     private void feedback(Runnable back) {
@@ -99,7 +99,7 @@ final class SettingsPage {
 
     private void appearanceControls(LinearLayout body) {
         LinearLayout row = controlCard(body, "外观");
-        for (MainActivity.Appearance option : MainActivity.Appearance.values()) {
+        for (LegacyActivity.Appearance option : LegacyActivity.Appearance.values()) {
             addOption(row, ui.chip(option.label, app.appearance == option, () -> app.setAppearance(option)));
         }
     }
@@ -243,7 +243,7 @@ final class SettingsPage {
     }
 
     void resume(String page) {
-        Runnable back = app.returnTo(MainActivity.Tab.SETTINGS, "settings", this::show);
+        Runnable back = app.returnTo(LegacyActivity.Tab.SETTINGS, "settings", this::show);
         if ("snapshots".equals(page)) snapshots(back);
         if ("vision".equals(page)) visionSettings(back);
         if ("feedback".equals(page)) feedback(back);

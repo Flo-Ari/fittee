@@ -28,16 +28,16 @@ final class FeedbackChecks {
         check(localDraft.getAll().isEmpty(), "device test requires a fresh feedback store");
         var appearance = context.getSharedPreferences("appearance", Context.MODE_PRIVATE);
         String previousAppearance = appearance.getString("mode", null);
-        appearance.edit().putString("mode", MainActivity.Appearance.LIGHT.name()).commit();
-        var original = (MainActivity) test.startActivitySync(new Intent(context, MainActivity.class)
+        appearance.edit().putString("mode", LegacyActivity.Appearance.LIGHT.name()).commit();
+        var original = (LegacyActivity) test.startActivitySync(new Intent(context, LegacyActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        MainActivity activity = original;
+        LegacyActivity activity = original;
         try {
             test.runOnMainSync(() -> editorAndBack(original));
-            var monitor = test.addMonitor(MainActivity.class.getName(), null, false);
+            var monitor = test.addMonitor(LegacyActivity.class.getName(), null, false);
             try {
-                test.runOnMainSync(() -> original.setAppearance(MainActivity.Appearance.DARK));
-                var recreated = (MainActivity) monitor.waitForActivityWithTimeout(5_000);
+                test.runOnMainSync(() -> original.setAppearance(LegacyActivity.Appearance.DARK));
+                var recreated = (LegacyActivity) monitor.waitForActivityWithTimeout(5_000);
                 check(recreated != null && recreated != original, "theme change did not recreate the app");
                 activity = recreated;
                 test.runOnMainSync(() -> darkEditor(recreated));
@@ -52,9 +52,9 @@ final class FeedbackChecks {
         }
     }
 
-    private static void editorAndBack(MainActivity activity) {
+    private static void editorAndBack(LegacyActivity activity) {
         View root = activity.findViewById(android.R.id.content);
-        activity.switchTab(MainActivity.Tab.SETTINGS);
+        activity.switchTab(LegacyActivity.Tab.SETTINGS);
         openFeedback(root);
         check("feedback".equals(activity.page), "settings did not open the feedback page");
         EditText editor = (EditText) find(root, view -> view instanceof EditText);
@@ -76,7 +76,7 @@ final class FeedbackChecks {
         check(entry.performClick(), "feedback entry could not be activated");
     }
 
-    private static void darkEditor(MainActivity activity) {
+    private static void darkEditor(LegacyActivity activity) {
         check("feedback".equals(activity.page), "activity recreation did not restore the feedback page");
         var ui = new Ui(activity);
         View root = activity.findViewById(android.R.id.content);
@@ -87,7 +87,7 @@ final class FeedbackChecks {
                 "feedback editor does not use the dark theme colors");
     }
 
-    private static void verifyRetry(Instrumentation test, MainActivity activity) throws InterruptedException {
+    private static void verifyRetry(Instrumentation test, LegacyActivity activity) throws InterruptedException {
         var store = activity.getSharedPreferences("feedback-fixture", Context.MODE_PRIVATE);
         store.edit().clear().commit();
         AtomicReference<String> key = new AtomicReference<>();
@@ -191,7 +191,7 @@ final class FeedbackChecks {
         return new FeedbackGateway.Response(code, json.getBytes(StandardCharsets.UTF_8));
     }
 
-    private static void page(Instrumentation test, MainActivity activity, Feedback feedback, Consumer<View> check) {
+    private static void page(Instrumentation test, LegacyActivity activity, Feedback feedback, Consumer<View> check) {
         test.runOnMainSync(() -> {
             new FeedbackPage(activity, new Ui(activity), feedback).show(activity.settings::show);
             check.accept(activity.findViewById(android.R.id.content));

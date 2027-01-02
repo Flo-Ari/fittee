@@ -70,7 +70,7 @@ public final class DeviceChecks extends Instrumentation {
     }
 
     private void testLiquidGlassAndReturnRestoration() throws Exception {
-        var activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class)
+        var activity = (LegacyActivity) startActivitySync(new Intent(getTargetContext(), LegacyActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         Backup.Data original = activity.store.data();
         try {
@@ -90,7 +90,7 @@ public final class DeviceChecks extends Instrumentation {
             int[] settingsScroll = new int[1];
 
             // 1. Calendar: scroll deep, open session, back restores tab + scroll.
-            runOnMainSync(() -> activity.switchTab(MainActivity.Tab.CALENDAR));
+            runOnMainSync(() -> activity.switchTab(LegacyActivity.Tab.CALENDAR));
             waitForIdleSync();
             runOnMainSync(() -> {
                 ScrollView s = activeScroll(activity);
@@ -108,14 +108,14 @@ public final class DeviceChecks extends Instrumentation {
             waitForIdleSync();
             SystemClock.sleep(80);
             runOnMainSync(() -> {
-                assertTrue(activity.tab == MainActivity.Tab.CALENDAR && "calendar".equals(activity.page),
+                assertTrue(activity.tab == LegacyActivity.Tab.CALENDAR && "calendar".equals(activity.page),
                         "back did not return to calendar");
                 assertTrue(Math.abs(activeScroll(activity).getScrollY() - calScroll[0]) <= 2,
                         "calendar scroll not restored: expected " + calScroll[0] + " got " + activeScroll(activity).getScrollY());
             });
 
             // 2. Training: verify 3-column grid, small icon, centered labels, scroll preservation, and cross-tab independence.
-            runOnMainSync(() -> activity.switchTab(MainActivity.Tab.TRAINING));
+            runOnMainSync(() -> activity.switchTab(LegacyActivity.Tab.TRAINING));
             waitForIdleSync();
             runOnMainSync(() -> {
                 View content = activeRoot(activity);
@@ -151,7 +151,7 @@ public final class DeviceChecks extends Instrumentation {
             waitForIdleSync();
 
             // 2c. Historical 2-identical-set expansion, numbering, centering, borderless remove, spacing, and round-trip save.
-            runOnMainSync(() -> activity.training.session(repeated, () -> activity.switchTab(MainActivity.Tab.TRAINING)));
+            runOnMainSync(() -> activity.training.session(repeated, () -> activity.switchTab(LegacyActivity.Tab.TRAINING)));
             waitForIdleSync();
             runOnMainSync(() -> findClickableWithText(activeRoot(activity), "哑铃平板卧推").performClick());
             waitForIdleSync();
@@ -237,7 +237,7 @@ public final class DeviceChecks extends Instrumentation {
             });
             waitForIdleSync();
             runOnMainSync(() -> {
-                assertTrue(activity.tab == MainActivity.Tab.TRAINING && "analysis".equals(activity.page),
+                assertTrue(activity.tab == LegacyActivity.Tab.TRAINING && "analysis".equals(activity.page),
                         "did not return to training analysis");
                 findText(activeRoot(activity), "训练").performClick();
             });
@@ -247,7 +247,7 @@ public final class DeviceChecks extends Instrumentation {
                     "training library scroll not restored across analysis toggle"));
 
             // 4. Food: verify kcal Spannable emphasis, borderless favorite star, search & scroll restoration.
-            runOnMainSync(() -> activity.switchTab(MainActivity.Tab.FOOD));
+            runOnMainSync(() -> activity.switchTab(LegacyActivity.Tab.FOOD));
             waitForIdleSync();
             runOnMainSync(() -> {
                 View content = activeRoot(activity);
@@ -271,7 +271,7 @@ public final class DeviceChecks extends Instrumentation {
             });
 
             // Multi-tab cross-access preserves Settings and Food independently.
-            runOnMainSync(() -> activity.switchTab(MainActivity.Tab.SETTINGS));
+            runOnMainSync(() -> activity.switchTab(LegacyActivity.Tab.SETTINGS));
             waitForIdleSync();
             runOnMainSync(() -> {
                 ScrollView s = activeScroll(activity);
@@ -288,11 +288,11 @@ public final class DeviceChecks extends Instrumentation {
             waitForIdleSync();
             SystemClock.sleep(80);
             runOnMainSync(() -> {
-                assertTrue(activity.tab == MainActivity.Tab.SETTINGS && "settings".equals(activity.page),
+                assertTrue(activity.tab == LegacyActivity.Tab.SETTINGS && "settings".equals(activity.page),
                         "header back did not return to settings");
                 assertTrue(Math.abs(activeScroll(activity).getScrollY() - settingsScroll[0]) <= 2,
                         "settings scroll not restored");
-                activity.switchTab(MainActivity.Tab.FOOD);
+                activity.switchTab(LegacyActivity.Tab.FOOD);
             });
             waitForIdleSync();
             SystemClock.sleep(80);
@@ -325,12 +325,12 @@ public final class DeviceChecks extends Instrumentation {
     }
 
     private void testFoodDetailRecreation() throws Exception {
-        MainActivity origin = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class)
+        LegacyActivity origin = (LegacyActivity) startActivitySync(new Intent(getTargetContext(), LegacyActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        var recreated = new java.util.concurrent.ArrayBlockingQueue<MainActivity>(1);
+        var recreated = new java.util.concurrent.ArrayBlockingQueue<LegacyActivity>(1);
         var callbacks = new android.app.Application.ActivityLifecycleCallbacks() {
             @Override public void onActivityCreated(Activity activity, Bundle state) {
-                if (activity instanceof MainActivity replacement && replacement != origin) recreated.offer(replacement);
+                if (activity instanceof LegacyActivity replacement && replacement != origin) recreated.offer(replacement);
             }
             @Override public void onActivityStarted(Activity activity) {}
             @Override public void onActivityResumed(Activity activity) {}
@@ -340,9 +340,9 @@ public final class DeviceChecks extends Instrumentation {
             @Override public void onActivityDestroyed(Activity activity) {}
         };
         origin.getApplication().registerActivityLifecycleCallbacks(callbacks);
-        MainActivity replacement = null;
+        LegacyActivity replacement = null;
         try {
-            runOnMainSync(() -> origin.switchTab(MainActivity.Tab.FOOD));
+            runOnMainSync(() -> origin.switchTab(LegacyActivity.Tab.FOOD));
             waitForIdleSync();
             int[] listScroll = new int[1];
             runOnMainSync(() -> {
@@ -357,12 +357,12 @@ public final class DeviceChecks extends Instrumentation {
             replacement = recreated.poll(10, java.util.concurrent.TimeUnit.SECONDS);
             assertTrue(replacement != null, "activity did not recreate");
             waitForIdleSync();
-            MainActivity restored = replacement;
+            LegacyActivity restored = replacement;
             runOnMainSync(() -> assertTrue(restored.page.startsWith("foodDetail/"), "food detail lost on recreation"));
             sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
             waitForIdleSync();
             runOnMainSync(() -> {
-                assertTrue(restored.tab == MainActivity.Tab.FOOD && "food".equals(restored.page),
+                assertTrue(restored.tab == LegacyActivity.Tab.FOOD && "food".equals(restored.page),
                         "system back did not return to food list after recreation");
                 assertTrue(Math.abs(activeScroll(restored).getScrollY() - listScroll[0]) <= 2,
                         "food list scroll was overwritten during recreation");
@@ -373,12 +373,12 @@ public final class DeviceChecks extends Instrumentation {
         }
     }
 
-    private static View activeRoot(MainActivity activity) {
+    private static View activeRoot(LegacyActivity activity) {
         android.view.ViewGroup root = (android.view.ViewGroup) ((android.view.ViewGroup) activity.findViewById(android.R.id.content)).getChildAt(0);
         return ((TabPager) root.getChildAt(0)).getChildAt(0);
     }
 
-    private static ScrollView activeScroll(MainActivity activity) {
+    private static ScrollView activeScroll(LegacyActivity activity) {
         return (ScrollView) ((android.view.ViewGroup) activeRoot(activity)).getChildAt(1);
     }
 
@@ -434,7 +434,7 @@ public final class DeviceChecks extends Instrumentation {
     }
 
     private void testWeightLabels() {
-        var activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class)
+        var activity = (LegacyActivity) startActivitySync(new Intent(getTargetContext(), LegacyActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
             runOnMainSync(() -> {
@@ -488,7 +488,7 @@ public final class DeviceChecks extends Instrumentation {
     }
 
     private void testNavigationAndDraftMigration() throws Exception {
-        var activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class)
+        var activity = (LegacyActivity) startActivitySync(new Intent(getTargetContext(), LegacyActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         android.view.ViewGroup root = (android.view.ViewGroup) ((android.view.ViewGroup) activity.findViewById(android.R.id.content)).getChildAt(0);
         TabPager pages = (TabPager) root.getChildAt(0);
@@ -505,19 +505,19 @@ public final class DeviceChecks extends Instrumentation {
             assertTrue(pages.getChildCount() == 2, "adjacent page is missing during the drag");
             View current = pages.getChildAt(1);
             assertTrue(Math.abs(current.getTranslationX() + width * .12f) < 3, "active page did not follow the finger");
-            assertTrue(activity.tab == MainActivity.Tab.CALENDAR && tabs.getChildAt(0).isSelected(),
+            assertTrue(activity.tab == LegacyActivity.Tab.CALENDAR && tabs.getChildAt(0).isSelected(),
                     "navigation changed before settling");
         });
         SystemClock.sleep(130);
         pointer(down, MotionEvent.ACTION_UP, middle - width * .12f, y);
-        expectTab(activity, tabs, MainActivity.Tab.CALENDAR);
+        expectTab(activity, tabs, LegacyActivity.Tab.CALENDAR);
 
         down = pointer(0, MotionEvent.ACTION_DOWN, middle, y);
         pointer(down, MotionEvent.ACTION_MOVE, middle - width * .35f, y);
         pointer(down, MotionEvent.ACTION_CANCEL, middle - width * .35f, y);
-        expectTab(activity, tabs, MainActivity.Tab.CALENDAR);
+        expectTab(activity, tabs, LegacyActivity.Tab.CALENDAR);
         slowSwipe(middle, middle - width * .37f, y);
-        expectTab(activity, tabs, MainActivity.Tab.TRAINING);
+        expectTab(activity, tabs, LegacyActivity.Tab.TRAINING);
 
         down = SystemClock.uptimeMillis() - 80;
         pointerAt(down, down, MotionEvent.ACTION_DOWN, middle, y);
@@ -525,28 +525,28 @@ public final class DeviceChecks extends Instrumentation {
         pointerAt(down, down + 28, MotionEvent.ACTION_MOVE, middle - width * .09f, y);
         pointerAt(down, down + 42, MotionEvent.ACTION_MOVE, middle - width * .135f, y);
         pointerAt(down, down + 56, MotionEvent.ACTION_UP, middle - width * .18f, y);
-        expectTab(activity, tabs, MainActivity.Tab.FOOD);
+        expectTab(activity, tabs, LegacyActivity.Tab.FOOD);
         slowSwipe(middle, middle - width * .37f, y);
-        expectTab(activity, tabs, MainActivity.Tab.SETTINGS);
+        expectTab(activity, tabs, LegacyActivity.Tab.SETTINGS);
         slowSwipe(middle, middle - width * .37f, y);
-        expectTab(activity, tabs, MainActivity.Tab.SETTINGS);
+        expectTab(activity, tabs, LegacyActivity.Tab.SETTINGS);
         slowSwipe(origin[0] + width * .33f, origin[0] + width * .74f, y);
-        expectTab(activity, tabs, MainActivity.Tab.FOOD);
+        expectTab(activity, tabs, LegacyActivity.Tab.FOOD);
 
-        runOnMainSync(() -> activity.switchTab(MainActivity.Tab.TRAINING));
+        runOnMainSync(() -> activity.switchTab(LegacyActivity.Tab.TRAINING));
         float lower = origin[1] + pages.getHeight() * .75f;
         down = pointer(0, MotionEvent.ACTION_DOWN, middle, lower);
         pointer(down, MotionEvent.ACTION_MOVE, middle - width * .04f, lower - 100);
         pointer(down, MotionEvent.ACTION_MOVE, middle - width * .04f, lower - 410);
         pointer(down, MotionEvent.ACTION_UP, middle - width * .04f, lower - 460);
-        expectTab(activity, tabs, MainActivity.Tab.TRAINING);
+        expectTab(activity, tabs, LegacyActivity.Tab.TRAINING);
         runOnMainSync(() -> assertTrue(((ScrollView) ((LinearLayout) pages.getChildAt(0)).getChildAt(1))
                 .getScrollY() > 0, "training list did not scroll"));
 
-        runOnMainSync(() -> activity.switchTab(MainActivity.Tab.CALENDAR));
+        runOnMainSync(() -> activity.switchTab(LegacyActivity.Tab.CALENDAR));
         String monthBefore = activityState(activity).getString("month");
         slowSwipe(middle, middle - width * .37f, origin[1] + new Ui(activity).dp(170));
-        expectTab(activity, tabs, MainActivity.Tab.CALENDAR);
+        expectTab(activity, tabs, LegacyActivity.Tab.CALENDAR);
         assertTrue(!monthBefore.equals(activityState(activity).getString("month")), "month swipe did not reach the calendar");
 
         Backup.Data original = activity.store.data();
@@ -576,7 +576,7 @@ public final class DeviceChecks extends Instrumentation {
         }
     }
 
-    private void testChartBelowViewport(MainActivity activity) {
+    private void testChartBelowViewport(LegacyActivity activity) {
         Ui ui = new Ui(activity);
         TrendView[] chart = new TrendView[1];
         runOnMainSync(() -> activity.screen("chart-test", "训练分析", null, null, body -> {
@@ -617,7 +617,7 @@ public final class DeviceChecks extends Instrumentation {
         throw new AssertionError("the chart's data point did not draw after vertical scrolling");
     }
 
-    private Bundle activityState(MainActivity activity) {
+    private Bundle activityState(LegacyActivity activity) {
         Bundle bundle = new Bundle();
         runOnMainSync(() -> activity.calendar.saveState(bundle));
         return bundle;
@@ -649,7 +649,7 @@ public final class DeviceChecks extends Instrumentation {
         pointer(down, MotionEvent.ACTION_UP, to, y);
     }
 
-    private void expectTab(MainActivity activity, LinearLayout tabs, MainActivity.Tab expected) {
+    private void expectTab(LegacyActivity activity, LinearLayout tabs, LegacyActivity.Tab expected) {
         SystemClock.sleep(250);
         runOnMainSync(() -> assertTrue(activity.tab == expected && tabs.getChildAt(expected.ordinal()).isSelected(),
                 "expected tab " + expected + ", reached " + activity.tab));
@@ -672,7 +672,7 @@ public final class DeviceChecks extends Instrumentation {
         Files.deleteIfExists(done.toPath());
         try {
             HttpsURLConnection.setDefaultSSLSocketFactory(ssl.getSocketFactory());
-            startActivitySync(new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            startActivitySync(new Intent(context, LegacyActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             long deadline = android.os.SystemClock.uptimeMillis() + 300_000;
             while (!done.exists() && android.os.SystemClock.uptimeMillis() < deadline) Thread.sleep(250);
         } finally {
@@ -731,7 +731,7 @@ public final class DeviceChecks extends Instrumentation {
         File cache = updates.cached(manifest);
         if (!cache.getParentFile().isDirectory() && !cache.getParentFile().mkdirs()) throw new IOException("cache directory");
         Files.copy(staged.toPath(), cache.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        var activity = (MainActivity) startActivitySync(new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        var activity = (LegacyActivity) startActivitySync(new Intent(context, LegacyActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         var checking = SettingsPage.class.getDeclaredField("checking");
         checking.setAccessible(true);
         boolean[] running = {true};
@@ -753,7 +753,7 @@ public final class DeviceChecks extends Instrumentation {
             try {
                 available.set(activity.settings, new Updates.Release(manifest,
                         URI.create("https://github.com/Flo-Ari/fittee/releases/download/" + manifest.tag() + "/fittee.apk")));
-                activity.switchTab(MainActivity.Tab.SETTINGS);
+                activity.switchTab(LegacyActivity.Tab.SETTINGS);
             } catch (IllegalAccessException failure) {
                 throw new AssertionError(failure);
             }

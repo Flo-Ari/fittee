@@ -1,479 +1,441 @@
 package com.fittee.app;
 
-import android.annotation.SuppressLint;
-import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.NativeActivity;
+import android.content.ClipData;
 import android.content.Intent;
-import android.content.res.ColorStateList;
 import android.content.res.Configuration;
-import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
 import android.os.Bundle;
-import android.view.Gravity;
-import android.view.MotionEvent;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.View;
+import android.view.KeyEvent;
 import android.view.WindowInsets;
-import android.view.WindowInsetsController;
 import android.view.inputmethod.InputMethodManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputConnectionWrapper;
+import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
-import android.widget.Toast;
 
-import java.util.HashMap;
-import java.util.Map;
-import java.util.concurrent.Callable;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.function.Consumer;
 
-public final class MainActivity extends Activity {
-    enum Appearance {
-        LIGHT("浅色"), DARK("深色"), SYSTEM("跟随系统");
-
-        final String label;
-
-        Appearance(String label) { this.label = label; }
+public final class MainActivity extends NativeActivity {
+    static {
+        System.loadLibrary("fittee");
     }
 
-    enum Tab {
-        CALENDAR("日历", "calendar"), TRAINING("健身", "training"),
-        FOOD("热量", "food"), SETTINGS("设置", "settings");
+    private static final int IMPORT = 52;
+    private static final int EXPORT = 53;
+    private static final int CAMERA = 54;
+    private static final int DRIVE = 55;
+    private static final int MAX_BACKUP = 12 * 1024 * 1024;
 
-        final String label;
-        final String glyph;
-
-        Tab(String label, String glyph) {
-            this.label = label;
-            this.glyph = glyph;
-        }
-    }
-
-    private Ui ui;
-    Appearance appearance;
-    LocalStore store;
-    CalendarPage calendar;
-    TrainingPage training;
-    FoodPage food;
-    SettingsPage settings;
-    Tab tab = Tab.CALENDAR;
-
-    private Runnable pageBack;
-    String page;
-    private FrameLayout root;
-    private TabPager pager;
-    private LinearLayout preview;
-    private LiquidGlass.GlassDockLayout nav;
-    private boolean navVisible;
-    private final Map<String, Integer> scrollMemory = new HashMap<>();
-    private String overrideScrollPage;
-    private int overrideScrollY;
-    private final ExecutorService background = Executors.newFixedThreadPool(3);
+    private final ConcurrentLinkedQueue<String> events = new ConcurrentLinkedQueue<>();
+    private final ExecutorService files = Executors.newSingleThreadExecutor();
+    private EditText keyboard;
+    private boolean settingEditor, keyboardVisible;
+    private long editorId;
+    private String exportPath, cameraPath, drivePackage;
 
     @Override public void onCreate(Bundle state) {
-        var preferences = getSharedPreferences("appearance", MODE_PRIVATE);
-        appearance = Appearance.valueOf(preferences.getString("mode", Appearance.SYSTEM.name()));
-        boolean systemDark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
-        boolean dark = appearance == Appearance.DARK || (appearance == Appearance.SYSTEM && systemDark);
-        setTheme(dark ? R.style.Theme_Fittee_Dark : R.style.Theme_Fittee);
         super.onCreate(state);
-        ui = new Ui(this);
-        setup();
-        try {
-            store = LocalStore.appStore(getNoBackupFilesDir());
-            calendar = new CalendarPage(this, ui, state);
-            training = new TrainingPage(this, ui, state);
-            food = new FoodPage(this, ui, state);
-            settings = new SettingsPage(this, ui);
-        } catch (Exception error) {
-            screen("error", "读取本机数据失败", null, null, body -> {
-                ui.note(body, "请检查设备存储后重新打开 Fittee。");
-                ui.gap(body, 12);
-                body.addView(ui.button("重试", true, this::recreate));
-            });
-            return;
-        }
         if (state != null) {
-            Bundle savedScrolls = state.getBundle("scrollMemory");
-            if (savedScrolls != null) {
-                for (String key : savedScrolls.keySet()) {
-                    scrollMemory.put(key, Math.max(0, savedScrolls.getInt(key)));
-                }
-            }
-            String savedPage = state.getString("page");
-            if (savedPage != null && state.containsKey("scrollY")) {
-                scrollMemory.put(savedPage, Math.max(0, state.getInt("scrollY")));
-            }
+            exportPath = state.getString("exportPath");
+            cameraPath = state.getString("cameraPath");
+            drivePackage = state.getString("drivePackage");
         }
-        Tab initial = state == null ? Tab.CALENDAR : Tab.valueOf(state.getString("tab", Tab.CALENDAR.name()));
-        switchTab(initial);
-        training.migrateOldState();
-        if (state != null) {
-            String savedPage = state.getString("page");
-            switch (initial) {
-                case CALENDAR -> training.resumeSession(savedPage, Tab.CALENDAR, "calendar", calendar::show);
-                case TRAINING -> training.resume(savedPage);
-                case FOOD -> food.resume(savedPage);
-                case SETTINGS -> settings.resume(savedPage);
+        keyboard = new EditorView();
+        keyboard.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        keyboard.setTextColor(android.graphics.Color.TRANSPARENT);
+        keyboard.setCursorVisible(false);
+        keyboard.setContentDescription("Fittee 输入");
+        keyboard.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        keyboard.setPadding(0, 0, 0, 0);
+        keyboard.setVisibility(View.GONE);
+        addContentView(keyboard, new FrameLayout.LayoutParams(1, 1));
+        keyboard.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
+                if (!settingEditor && editorId != 0) emit("edit", Long.toUnsignedString(editorId), text.toString());
             }
-        }
-        settings.startUpdates();
-    }
-
-    void setAppearance(Appearance next) {
-        if (appearance == next) return;
-        if (getSharedPreferences("appearance", MODE_PRIVATE).edit().putString("mode", next.name()).commit()) {
-            recreate();
-        } else {
-            alert("保存失败", "无法保存外观设置，请检查设备可用空间。");
-        }
-    }
-
-    private void setup() {
-        getWindow().setDecorFitsSystemWindows(false);
-        getWindow().setStatusBarContrastEnforced(false);
-        getWindow().setNavigationBarContrastEnforced(false);
-        root = new FrameLayout(this);
-        root.setBackground(new LiquidGlass.BackdropDrawable(ui.dark));
-        pager = new TabPager(this, ui);
-        root.addView(pager, new FrameLayout.LayoutParams(-1, -1));
-        nav = new LiquidGlass.GlassDockLayout(this, ui);
-        nav.setVisibility(View.GONE);
-        nav.setBackdropSource(pager);
-        FrameLayout.LayoutParams navParams = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        navParams.setMargins(ui.dp(14), 0, ui.dp(14), ui.dp(8));
-        root.addView(nav, navParams);
-        root.setOnApplyWindowInsetsListener((view, insets) -> {
-            WindowInsetsController bars = view.getWindowInsetsController();
-            if (bars != null) {
-                int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                bars.setSystemBarsAppearance(ui.dark ? 0 : light, light);
-            }
-            var sides = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            var ime = insets.getInsets(WindowInsets.Type.ime());
-            view.setPadding(sides.left, sides.top, sides.right, Math.max(sides.bottom, ime.bottom));
-            boolean keyboard = insets.isVisible(WindowInsets.Type.ime());
-            var gestures = insets.getInsets(WindowInsets.Type.systemGestures());
-            pager.setTouchBounds(Math.max(0, gestures.left - sides.left),
-                    Math.max(0, gestures.right - sides.right), keyboard);
-            navVisible = !keyboard && store != null;
-            nav.setVisibility(navVisible ? View.VISIBLE : View.GONE);
-            pager.setScrollBottomPadding(navVisible ? ui.dp(96) : ui.dp(20));
-            if (navVisible) nav.invalidateBackdrop();
-            return WindowInsets.CONSUMED;
+            @Override public void afterTextChanged(Editable editor) {}
         });
-        setContentView(root);
-    }
-
-    int currentScrollY() {
-        return pager.scrollY();
-    }
-
-    void rememberCurrentScroll() {
-        if (page != null && preview == null) {
-            scrollMemory.put(page, Math.max(0, pager.scrollY()));
-        }
-    }
-
-    void rememberScroll(String screenId, int y) {
-        if (screenId == null) return;
-        int clamped = Math.max(0, y);
-        scrollMemory.put(screenId, clamped);
-        overrideScrollPage = screenId;
-        overrideScrollY = clamped;
-    }
-
-    void resetScroll(String screenId) {
-        if (screenId == null) return;
-        scrollMemory.put(screenId, 0);
-        overrideScrollPage = screenId;
-        overrideScrollY = 0;
-        if (screenId.equals(page)) pager.restoreScroll(0);
-    }
-
-    void resetSecondaryScroll(String screenId) {
-        if (screenId != null) scrollMemory.remove(screenId);
-    }
-
-    Runnable returnTo(Tab originTab, String originPage, Runnable showOrigin) {
-        int savedY = Math.max(0, pager.scrollY());
-        if (originPage != null) scrollMemory.put(originPage, savedY);
-        return () -> {
-            hideKeyboard();
-            tab = originTab;
-            if (originPage != null) rememberScroll(originPage, savedY);
-            showOrigin.run();
-            refreshNav();
-            root.requestApplyInsets();
-            nav.invalidateBackdrop();
-        };
-    }
-
-    void switchTab(Tab next) {
-        rememberCurrentScroll();
-        hideKeyboard();
-        tab = next;
-        renderTab(next);
-        refreshNav();
-        root.requestApplyInsets();
-        nav.invalidateBackdrop();
-    }
-
-    private void renderTab(Tab next) {
-        switch (next) {
-            case CALENDAR -> calendar.show();
-            case TRAINING -> training.library();
-            case FOOD -> food.show();
-            case SETTINGS -> settings.show();
-        }
-    }
-
-    boolean canSwipeTabs() {
-        return store != null && pageBack == null;
-    }
-
-    void afterTabGesture(Runnable action) {
-        pager.whenIdle(action);
-    }
-
-    <T extends View> T activeView(int id) {
-        return pager.activeView(id);
-    }
-
-    void resetScroll() {
-        if (page != null) scrollMemory.put(page, 0);
-        pager.restoreScroll(0);
-    }
-
-    LinearLayout previewTab(Tab next) {
-        preview = ui.column();
-        try {
-            renderTab(next);
-            return preview;
-        } finally {
-            preview = null;
-        }
-    }
-
-    void screen(String id, String title, String subtitle, Runnable back, Consumer<LinearLayout> render) {
-        screen(id, title, subtitle, back, null, render);
-    }
-
-    void screen(String id, String title, String subtitle, Runnable back, View headerAction,
-                Consumer<LinearLayout> render) {
-        boolean active = preview == null;
-        LinearLayout content = active ? ui.column() : preview;
-        int scrollY;
-        if (active) {
-            if (page != null && !id.equals(page)) {
-                scrollMemory.put(page, Math.max(0, pager.scrollY()));
+        getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            WindowInsets insets = getWindow().getDecorView().getRootWindowInsets();
+            boolean visible = insets != null && insets.isVisible(WindowInsets.Type.ime());
+            if (keyboardVisible != visible) emit("configuration");
+            if (keyboardVisible && !visible && editorId != 0) {
+                emit("ime-closed", Long.toUnsignedString(editorId));
+                clearEditor(false);
             }
-            if (id.equals(overrideScrollPage)) {
-                scrollY = overrideScrollY;
-                overrideScrollPage = null;
-            } else {
-                scrollY = id.equals(page) ? pager.scrollY() : scrollMemory.getOrDefault(id, 0);
-            }
-            page = id;
-            pageBack = back;
-        } else {
-            scrollY = scrollMemory.getOrDefault(id, 0);
-        }
-        LinearLayout header = ui.row();
-        header.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(8));
-        if (back != null) {
-            Ui.Glyph backButton = new Ui.Glyph(this, "back", ui.ink);
-            LinearLayout hit = ui.row();
-            hit.setGravity(Gravity.CENTER);
-            hit.addView(backButton, new LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)));
-            hit.setContentDescription("返回");
-            ui.clickGlass(hit, LiquidGlass.Tier.HEADER_PILL, -1, false, () -> { hideKeyboard(); back.run(); });
-            header.addView(hit, new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)));
-            ui.gap(header, 12);
-        }
-        LinearLayout labels = ui.column();
-        TextView heading = ui.text(title, back == null ? 28 : 23, ui.ink, true);
-        heading.setAccessibilityHeading(true);
-        labels.addView(heading);
-        if (subtitle != null) labels.addView(ui.text(subtitle, 13, ui.muted, false));
-        header.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
-        if (headerAction != null) {
-            ui.gap(header, 8);
-            header.addView(headerAction);
-        }
-        content.addView(header, new LinearLayout.LayoutParams(-1, -2));
-
-        RestoringScrollView scroll = new RestoringScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setClipToPadding(false);
-        scroll.setVerticalScrollBarEnabled(true);
-        scroll.setPadding(0, 0, 0, navVisible ? ui.dp(96) : ui.dp(20));
-        scroll.setDescendantFocusability(android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);
-        scroll.setFocusableInTouchMode(true);
-        scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> {
-            if (active && navVisible && !pager.isGesturing()) nav.invalidateBackdrop();
+            keyboardVisible = visible;
         });
-        LinearLayout body = ui.column();
-        body.setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(12));
-        body.setFocusableInTouchMode(true);
-        body.setDescendantFocusability(android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);
-        render.accept(body);
-        scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
-        content.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        if (scrollY > 0) scroll.restoreScrollY(scrollY);
-        if (active) {
-            pager.setPage(content);
-            body.requestFocus();
-            nav.invalidateBackdrop();
-        }
     }
 
-    void refreshNav() {
-        nav.removeAllViews();
-        nav.setPadding(ui.dp(6), ui.dp(5), ui.dp(6), ui.dp(5));
-        int ripple = ui.dark ? 0x33a8d7ac : 0x243b644a;
-        for (Tab item : Tab.values()) {
-            boolean active = item == tab;
-            boolean update = item == Tab.SETTINGS && settings != null && settings.hasUpdate();
-            LinearLayout tile = ui.column();
-            tile.setGravity(Gravity.CENTER);
-            tile.setMinimumHeight(ui.dp(54));
-            ui.pad(tile, 4, 6);
-            Ui.Glyph glyph = new Ui.Glyph(this, item.glyph, active ? ui.ink : ui.muted);
-            tile.addView(glyph, new LinearLayout.LayoutParams(ui.dp(21), ui.dp(21)));
-            ui.gap(tile, 2);
-            TextView label = ui.text(item.label + (update ? " •" : ""), 11, active ? ui.ink : ui.muted, active);
-            label.setGravity(Gravity.CENTER);
-            label.setSingleLine(true);
-            tile.addView(label);
-            tile.setContentDescription(item.label + (update ? "，有新版" : ""));
-            tile.setSelected(active);
-            if (active) {
-                ui.clickGlass(tile, LiquidGlass.Tier.NAV_ACTIVE, -1, false, () -> switchTab(item));
-            } else {
-                tile.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple),
-                        null, LiquidGlass.rippleMask(ui, -1)));
-                tile.setOnClickListener(ignored -> switchTab(item));
-                tile.setFocusable(true);
-                LiquidGlass.attachSpring(tile, false);
-            }
-            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, -2, 1);
-            slot.setMargins(ui.dp(2), 0, ui.dp(2), 0);
-            nav.addView(tile, slot);
-        }
-        nav.invalidateBackdrop();
-    }
-
-    boolean save(Backup.Data data) {
-        try {
-            store.save(data);
-            return true;
-        } catch (Exception error) {
-            alert("保存失败", "无法写入本机数据，请检查设备可用空间。");
-            return false;
-        }
-    }
-
-    void alert(String title, String message) {
-        ui.showDialog(new AlertDialog.Builder(this).setTitle(title).setMessage(message)
-                .setPositiveButton("好", null).create());
-    }
-
-    void toast(String value) {
-        Toast.makeText(this, value, Toast.LENGTH_SHORT).show();
-    }
-
-    void hideKeyboard() {
-        View focused = getCurrentFocus();
-        if (focused != null) {
-            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(focused.getWindowToken(), 0);
-            if (!(focused instanceof ScrollView)) focused.clearFocus();
-        }
-    }
-
-    <T> void async(Callable<T> work, Consumer<T> success, Consumer<Exception> failure) {
-        background.execute(() -> {
-            try {
-                T result = work.call();
-                runOnUiThread(() -> { if (!isDestroyed() && !isFinishing()) success.accept(result); });
-            } catch (Exception error) {
-                runOnUiThread(() -> { if (!isDestroyed() && !isFinishing()) failure.accept(error); });
-            }
-        });
+    @Override public void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("exportPath", exportPath);
+        state.putString("cameraPath", cameraPath);
+        state.putString("drivePackage", drivePackage);
     }
 
     @Override public void onBackPressed() {
-        if (pageBack != null) {
-            hideKeyboard();
-            pageBack.run();
-        } else if (store != null && tab != Tab.CALENDAR) switchTab(Tab.CALENDAR);
-        else super.onBackPressed();
-    }
-
-    @Override protected void onSaveInstanceState(Bundle state) {
-        super.onSaveInstanceState(state);
-        rememberCurrentScroll();
-        state.putString("tab", tab.name());
-        state.putString("page", page);
-        state.putInt("scrollY", pager.scrollY());
-        Bundle scrolls = new Bundle();
-        for (var entry : scrollMemory.entrySet()) scrolls.putInt(entry.getKey(), entry.getValue());
-        state.putBundle("scrollMemory", scrolls);
-        if (store != null) {
-            calendar.saveState(state);
-            training.saveState(state);
-            food.saveState(state);
+        if (editorId != 0) {
+            emit("ime-closed", Long.toUnsignedString(editorId));
+            clearEditor(true);
+        } else {
+            emit("back");
         }
     }
 
-    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (food != null && requestCode == FoodPage.CAMERA_REQUEST) food.photoResult(resultCode == RESULT_OK);
-        if (settings != null) settings.activityResult(requestCode, resultCode, data);
+    @Override public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        emit("configuration");
     }
 
     @Override protected void onDestroy() {
-        background.shutdown();
+        files.shutdown();
         super.onDestroy();
     }
 
-    @SuppressLint("ViewConstructor")
-    static final class RestoringScrollView extends ScrollView {
-        private int pendingScrollY = -1;
-
-        RestoringScrollView(android.content.Context context) {
-            super(context);
-        }
-
-        void restoreScrollY(int y) {
-            pendingScrollY = Math.max(0, y);
-            applyPending();
-        }
-
-        int scrollPosition() {
-            return pendingScrollY >= 0 ? pendingScrollY : getScrollY();
-        }
-
-        @Override public boolean dispatchTouchEvent(MotionEvent event) {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) pendingScrollY = -1;
-            return super.dispatchTouchEvent(event);
-        }
-
-        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
-            super.onLayout(changed, l, t, r, b);
-            applyPending();
-        }
-
-        private void applyPending() {
-            if (pendingScrollY < 0 || getChildCount() == 0) return;
-            View child = getChildAt(0);
-            if (getHeight() <= 0 || child.getHeight() <= 0) return;
-            int maxScroll = Math.max(0, child.getHeight() + getPaddingTop() + getPaddingBottom() - getHeight());
-            int target = Math.min(pendingScrollY, maxScroll);
-            scrollTo(0, target);
-            pendingScrollY = -1;
+    @SuppressWarnings("unused") // JNI entry point.
+    public String platform(String command, String first, String second) {
+        try {
+            return switch (command) {
+                case "root" -> getNoBackupFilesDir().getAbsolutePath();
+                case "cache" -> getCacheDir().getAbsolutePath();
+                case "origin" -> getString(R.string.feedback_origin);
+                case "version" -> getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                case "version-code" -> Long.toString(getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode());
+                case "font-scale" -> Float.toString(getResources().getConfiguration().fontScale);
+                case "insets" -> windowInsets();
+                case "night" -> Boolean.toString((getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                    == Configuration.UI_MODE_NIGHT_YES);
+                case "theme" -> getSharedPreferences("appearance", MODE_PRIVATE).getString("mode", "SYSTEM");
+                case "legacy-feedback" -> legacyFeedback();
+                case "vault-load" -> PlatformVault.load(getNoBackupFilesDir());
+                case "vault-save" -> { PlatformVault.save(getNoBackupFilesDir(), first); yield "ok"; }
+                case "vault-clear" -> { PlatformVault.clear(getNoBackupFilesDir()); yield "ok"; }
+                case "exercise-art" -> exerciseArt(first);
+                case "verify-apk" -> verifyApk(first, second) ? "ok" : "";
+                case "poll" -> {
+                    JSONArray result = new JSONArray();
+                    for (String item; (item = events.poll()) != null;) result.put(new JSONArray(item));
+                    yield result.toString();
+                }
+                default -> {
+                    runOnUiThread(() -> {
+                        try {
+                            dispatch(command, first, second);
+                        } catch (Exception error) {
+                            emit("error", command);
+                        }
+                    });
+                    yield "ok";
+                }
+            };
+        } catch (Exception error) {
+            return "";
         }
     }
+
+    private void dispatch(String command, String first, String second) throws Exception {
+        switch (command) {
+            case "edit" -> showEditor(new JSONObject(first), second);
+            case "editor-insert", "editor-delete" -> editFromHardware(command, first, second);
+            case "hide-ime" -> clearEditor(true);
+            case "exit" -> super.onBackPressed();
+            case "colors" -> applySystemColors(first.equals("dark"));
+            case "import" -> {
+                drivePackage = first.isEmpty() ? null : first;
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json")
+                    .addCategory(Intent.CATEGORY_OPENABLE);
+                if (drivePackage != null) {
+                    if (getPackageManager().getLaunchIntentForPackage(drivePackage) == null) {
+                        emit("error", "drive-unavailable");
+                        break;
+                    }
+                    intent.putExtra("android.provider.extra.SHOW_ADVANCED", true);
+                }
+                startActivityForResult(intent, drivePackage == null ? IMPORT : DRIVE);
+            }
+            case "export" -> {
+                exportPath = first;
+                startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json")
+                    .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, second), EXPORT);
+            }
+            case "share" -> {
+                File archive = new File(first);
+                Uri uri = AppFiles.uri(this, AppFiles.BACKUP, archive.getName());
+                Intent share = new Intent(Intent.ACTION_SEND).setType("application/json").setPackage(second)
+                    .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                share.setClipData(ClipData.newRawUri(archive.getName(), uri));
+                startActivity(share);
+            }
+            case "open-drive" -> {
+                Intent drive = getPackageManager().getLaunchIntentForPackage(first);
+                if (drive == null) emit("error", "drive-unavailable");
+                else startActivity(drive);
+            }
+            case "photo" -> {
+                cameraPath = first;
+                File photo = new File(first);
+                Uri uri = AppFiles.uri(this, AppFiles.PHOTO, photo.getName());
+                Intent capture = new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                capture.setClipData(ClipData.newRawUri(photo.getName(), uri));
+                startActivityForResult(capture, CAMERA);
+            }
+            case "install" -> {
+                if (!getPackageManager().canRequestPackageInstalls()) {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+                    emit("error", "installation-permission");
+                    break;
+                }
+                Uri uri = AppFiles.uri(this, AppFiles.UPDATE, new File(first).getName());
+                startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            }
+            default -> emit("error", command);
+        }
+    }
+
+    private String legacyFeedback() throws Exception {
+        var prefs = getSharedPreferences("feedback", MODE_PRIVATE);
+        String id = prefs.getString("id", null);
+        return new JSONObject().put("draft", prefs.getString("draft", ""))
+            .put("id", id == null ? JSONObject.NULL : id).put("pending", prefs.getBoolean("pending", false)).toString();
+    }
+
+    private String windowInsets() throws Exception {
+        var window = getWindow();
+        WindowInsets insets = window.getDecorView().getRootWindowInsets();
+        if (insets == null) return "";
+        var bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        var ime = insets.getInsets(WindowInsets.Type.ime());
+        return new JSONObject().put("top", bars.top).put("left", bars.left)
+            .put("right", bars.right).put("bottom", Math.max(bars.bottom, ime.bottom))
+            .put("height", window.getWindowManager().getCurrentWindowMetrics().getBounds().height()).toString();
+    }
+
+    @android.annotation.SuppressLint("DiscouragedApi")
+    private String exerciseArt(String name) {
+        if (!name.matches("[a-z_]+")) return "";
+        int resource = getResources().getIdentifier("fitness_" + name, "drawable", getPackageName());
+        if (resource == 0) return "";
+        var drawable = getDrawable(resource);
+        if (drawable == null) return "";
+        int size = 64;
+        var bitmap = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888);
+        try {
+            drawable.setBounds(0, 0, size, size);
+            drawable.draw(new android.graphics.Canvas(bitmap));
+            int[] pixels = new int[size * size];
+            bitmap.getPixels(pixels, 0, size, 0, 0, size, size);
+            byte[] rgba = new byte[pixels.length * 4];
+            for (int i = 0; i < pixels.length; i++) {
+                rgba[4 * i] = (byte) 255;
+                rgba[4 * i + 1] = (byte) 255;
+                rgba[4 * i + 2] = (byte) 255;
+                rgba[4 * i + 3] = (byte) (pixels[i] >>> 24);
+            }
+            return android.util.Base64.encodeToString(rgba, android.util.Base64.NO_WRAP);
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applySystemColors(boolean dark) {
+        int color = dark ? 0xff0e1511 : 0xfff2f4ed;
+        getWindow().setStatusBarColor(color);
+        getWindow().setNavigationBarColor(color);
+        var controller = getWindow().getInsetsController();
+        if (controller != null) {
+            int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            controller.setSystemBarsAppearance(dark ? 0 : light, light);
+        }
+    }
+
+    private void showEditor(JSONObject request, String text) throws Exception {
+        long id = Long.parseUnsignedLong(request.getString("id"));
+        if (id == editorId) return;
+        editorId = id;
+        settingEditor = true;
+        try {
+            int type = switch (request.getString("kind")) {
+                case "decimal" -> InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
+                case "integer" -> InputType.TYPE_CLASS_NUMBER;
+                case "secret" -> InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
+                case "multiline" -> InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+                default -> InputType.TYPE_CLASS_TEXT;
+            };
+            keyboard.setSingleLine(!request.getString("kind").equals("multiline"));
+            keyboard.setInputType(type);
+            keyboard.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            keyboard.setText(text);
+            if (request.optBoolean("selectAll")) keyboard.selectAll();
+            else keyboard.setSelection(text.length());
+            keyboard.setVisibility(View.VISIBLE);
+            keyboard.requestFocus();
+            getSystemService(InputMethodManager.class).showSoftInput(keyboard, InputMethodManager.SHOW_IMPLICIT);
+        } finally {
+            settingEditor = false;
+        }
+    }
+
+    private void clearEditor(boolean hide) {
+        editorId = 0;
+        if (hide) getSystemService(InputMethodManager.class).hideSoftInputFromWindow(keyboard.getWindowToken(), 0);
+        keyboard.clearFocus();
+        keyboard.setText("");
+        keyboard.setVisibility(View.GONE);
+    }
+
+    private void editFromHardware(String operation, String id, String value) {
+        if (editorId == 0 || !Long.toUnsignedString(editorId).equals(id)) return;
+        Editable text = keyboard.getText();
+        int start = Math.min(keyboard.getSelectionStart(), keyboard.getSelectionEnd());
+        int end = Math.max(keyboard.getSelectionStart(), keyboard.getSelectionEnd());
+        if (start < 0) start = end = text.length();
+        if (operation.equals("editor-delete") && start == end && start > 0) {
+            start = Character.offsetByCodePoints(text, start, -1);
+        }
+        text.replace(start, end, operation.equals("editor-delete") ? "" : value);
+    }
+
+    @android.annotation.SuppressLint("ViewConstructor")
+    private final class EditorView extends EditText {
+        EditorView() {
+            super(MainActivity.this);
+        }
+
+        @Override public InputConnection onCreateInputConnection(EditorInfo info) {
+            InputConnection connection = super.onCreateInputConnection(info);
+            if (connection == null) return null;
+            return new InputConnectionWrapper(connection, false) {
+                @Override public boolean sendKeyEvent(KeyEvent event) {
+                    // Numeric IMEs may send digit key events instead of committing text.
+                    // Deliver these directly to the Android editor ahead of the native surface.
+                    int code = event.getKeyCode();
+                    if (code == KeyEvent.KEYCODE_DEL || event.getUnicodeChar() != 0) {
+                        return switch (event.getAction()) {
+                            case KeyEvent.ACTION_DOWN -> EditorView.this.onKeyDown(code, event);
+                            case KeyEvent.ACTION_UP -> EditorView.this.onKeyUp(code, event);
+                            default -> super.sendKeyEvent(event);
+                        };
+                    }
+                    return super.sendKeyEvent(event);
+                }
+            };
+        }
+    }
+
+    private boolean verifyApk(String path, String expected) throws Exception {
+        var manager = getPackageManager();
+        int flag = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES;
+        var current = manager.getPackageInfo(getPackageName(), flag);
+        var candidate = manager.getPackageArchiveInfo(path, flag);
+        var identity = new JSONObject(expected);
+        if (candidate == null || candidate.signingInfo == null || current.signingInfo == null
+                || !getPackageName().equals(candidate.packageName)
+                || !identity.getString("applicationId").equals(candidate.packageName)
+                || !identity.getString("version").equals(candidate.versionName)
+                || candidate.getLongVersionCode() != identity.getLong("versionCode")
+                || candidate.getLongVersionCode() <= current.getLongVersionCode()) return false;
+        var installed = new java.util.HashSet<>(java.util.Arrays.asList(current.signingInfo.getApkContentsSigners()));
+        return !installed.isEmpty() && installed.equals(new java.util.HashSet<>(
+            java.util.Arrays.asList(candidate.signingInfo.getApkContentsSigners())));
+    }
+
+    @Override @SuppressWarnings("deprecation")
+    protected void onActivityResult(int request, int result, Intent intent) {
+        super.onActivityResult(request, result, intent);
+        if (request == CAMERA) {
+            String path = cameraPath;
+            cameraPath = null;
+            if (path == null) return;
+            if (result == RESULT_OK) {
+                files.execute(() -> {
+                    try {
+                        emit("photo", PlatformCamera.prepare(new File(path)).getAbsolutePath());
+                    } catch (Exception error) {
+                        emit("error", "photo");
+                    }
+                });
+            } else {
+                new File(path).delete();
+            }
+            return;
+        }
+        if (result != RESULT_OK || intent == null || intent.getData() == null) return;
+        Uri uri = intent.getData();
+        if (request == IMPORT || request == DRIVE) {
+            String expectedDrive = drivePackage;
+            files.execute(() -> {
+                File incoming = null;
+                try {
+                    if (request == DRIVE && !fromDrive(uri, expectedDrive)) throw new IOException();
+                    incoming = File.createTempFile("fittee-import-", ".json", getCacheDir());
+                    try (InputStream input = getContentResolver().openInputStream(uri);
+                         OutputStream output = Files.newOutputStream(incoming.toPath())) {
+                        if (input == null) throw new IOException();
+                        byte[] buffer = new byte[16_384];
+                        int total = 0;
+                        for (int count; (count = input.read(buffer)) != -1;) {
+                            total += count;
+                            if (total > MAX_BACKUP) throw new IOException();
+                            output.write(buffer, 0, count);
+                        }
+                    }
+                    emit("import", incoming.getAbsolutePath());
+                } catch (Exception error) {
+                    if (incoming != null) incoming.delete();
+                    emit("error", request == DRIVE ? "drive-import" : "import");
+                }
+            });
+        } else if (request == EXPORT && exportPath != null) {
+            File pending = new File(exportPath);
+            exportPath = null;
+            files.execute(() -> {
+                try (OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (output == null) throw new IOException();
+                    Files.copy(pending.toPath(), output);
+                    emit("export");
+                } catch (Exception error) {
+                    emit("error", "export");
+                } finally {
+                    pending.delete();
+                }
+            });
+        }
+    }
+
+    private boolean fromDrive(Uri uri, String expected) {
+        if (!"content".equals(uri.getScheme()) || uri.getAuthority() == null || expected == null) return false;
+        var provider = getPackageManager().resolveContentProvider(uri.getAuthority(), 0);
+        return provider != null && expected.equals(provider.packageName);
+    }
+
+    private void emit(String... values) {
+        events.add(new JSONArray(java.util.Arrays.asList(values)).toString());
+        nativeWake();
+    }
+
+    private static native void nativeWake();
 }

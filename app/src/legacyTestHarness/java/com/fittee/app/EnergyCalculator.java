@@ -18,10 +18,10 @@ final class EnergyCalculator {
     static final String RESTING_LABEL = "基础代谢估算";
     private static final int INTEGER = InputType.TYPE_CLASS_NUMBER;
     private static final int DECIMAL = INTEGER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
-    private final MainActivity app;
+    private final LegacyActivity app;
     private final Ui ui;
 
-    EnergyCalculator(MainActivity app, Ui ui) {
+    EnergyCalculator(LegacyActivity app, Ui ui) {
         this.app = app;
         this.ui = ui;
     }

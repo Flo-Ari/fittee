@@ -1,6 +1,7 @@
 // Apache-2.0
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -8,7 +9,6 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { exportPKCS8, generateKeyPair, jwtVerify } from 'jose';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
-import { FeedbackLedger } from './worker.js';
 
 const origin = 'https://feedback.example.test';
 const feedbackPath = '/v1/apps/fittee/feedback';
@@ -20,8 +20,9 @@ const repositoryId = 1512732986;
 const { privateKey, publicKey } = await generateKeyPair('RS256', { extractable: true });
 const script = (await build({
   entryPoints: [fileURLToPath(new URL('worker.js', import.meta.url))],
-  bundle: true, format: 'esm', write: false,
+  bundle: true, format: 'esm', write: false, external: ['./build/fittee_feedback_bg.wasm'],
 })).outputFiles[0].text;
+const wasm = await readFile(new URL('./build/fittee_feedback_bg.wasm', import.meta.url));
 const bindings = {
   FEEDBACK_ENABLED: 'true',
   FEEDBACK_ORIGIN: origin,
@@ -34,14 +35,20 @@ async function fixture(t, {
   post = () => new Response(null, { status: 201 }),
   installation = () => Response.json({ token: 'ghs_isolated_fixture' }, { status: 201 }),
   overrides = {},
+  legacy,
 } = {}) {
   const persistence = await mkdtemp(join(tmpdir(), 'fittee-feedback-test-'));
   const upstreamErrors = [];
   const calls = [];
   let mf;
-  function start() {
+  function start(legacy) {
     mf = new Miniflare(convertV4MiniflareOptions({
-      name: 'fittee-feedback-fixture', modules: true, script, compatibilityDate: '2026-12-01',
+      name: 'fittee-feedback-fixture', modules: legacy ? [
+        { type: 'ESModule', path: 'worker.js', contents: legacy },
+      ] : [
+        { type: 'ESModule', path: 'worker.js', contents: script },
+        { type: 'CompiledWasm', path: 'build/fittee_feedback_bg.wasm', contents: wasm },
+      ], compatibilityDate: '2026-12-01',
       durableObjects: { FEEDBACK: { className: 'FeedbackLedger', useSQLite: true } },
       resourcePersistencePath: persistence,
       ratelimits: { FEEDBACK_REQUESTS: { namespace_id: '1512732986', simple: { limit: 12, period: 60 } } },
@@ -68,7 +75,7 @@ async function fixture(t, {
       },
     }));
   }
-  start();
+  start(legacy);
   t.after(async () => {
     await mf.dispose();
     await rm(persistence, { recursive: true, force: true });
@@ -212,19 +219,29 @@ test('caps concurrent new reservations globally across IPs without charging for 
   assert.equal(f.comments(), 12);
 });
 
-test('charges the global UTC daily budget for a new reservation only', () => {
-  const entries = new Map();
-  const storage = {
-    kv: { get: key => entries.get(key), put: (key, value) => entries.set(key, value) },
-    transactionSync: operation => operation(),
-  };
-  const ledger = new FeedbackLedger({ storage }, {});
-  const record = { hash: 'fixture', status: 'pending' };
-  for (let i = 0; i < 60; i++) {
-    assert.equal(ledger.reserve(`op:${i}`, `${i}`, record, i * 60_000), null);
-  }
-  assert.equal(ledger.reserve('op:60', '60', record, 60 * 60_000).status, 429);
-  assert.equal(ledger.reserve('op:0', '0', record, 60 * 60_000).status, 202);
-  assert.equal(entries.has('op:60'), false);
-  assert.equal(ledger.reserve('op:60', '60', record, 86_400_000), null);
+test('reopens the previous Worker’s SQLite KV ledger without repeating a sent comment', async t => {
+  const hash = createHash('sha256').update(body).digest('hex');
+  const legacy = `
+    export default {
+      fetch(request, env) { return env.FEEDBACK.getByName('/repos/Flo-Ari/fittee/issues/5').fetch(request); }
+    };
+    export class FeedbackLedger {
+      constructor(ctx) { this.storage = ctx.storage; }
+      fetch() {
+        this.storage.transactionSync(() => {
+          this.storage.kv.put('operation:${id}', { hash: '${hash}', status: 'sent' });
+          this.storage.kv.put('rate:retry-after', Date.now() + 300_000);
+        });
+        return new Response(null, { status: 201 });
+      }
+    }
+  `;
+  const f = await fixture(t, { legacy });
+  assert.equal((await f.fetch('/seed')).status, 201);
+  await f.restart();
+  const replay = await f.send();
+  assert.equal(replay.status, 200);
+  assert.deepEqual(await replay.json(), { submissionId: id, status: 'sent' });
+  assert.equal((await f.send({ key: 'b'.repeat(32) })).status, 429);
+  assert.deepEqual(f.calls, []);
 });

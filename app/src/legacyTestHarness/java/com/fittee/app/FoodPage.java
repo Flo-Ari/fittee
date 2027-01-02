@@ -40,7 +40,7 @@ final class FoodPage {
         Category(String label) { this.label = label; }
     }
 
-    private final MainActivity app;
+    private final LegacyActivity app;
     private final Ui ui;
     private final FoodCatalog catalog;
     private final EnergyCalculator calculator;
@@ -56,7 +56,7 @@ final class FoodPage {
     private boolean visionBusy;
     private List<String> pendingCandidates = List.of();
 
-    FoodPage(MainActivity app, Ui ui, Bundle state) throws IOException {
+    FoodPage(LegacyActivity app, Ui ui, Bundle state) throws IOException {
         this.app = app;
         this.ui = ui;
         calculator = new EnergyCalculator(app, ui);
@@ -96,12 +96,12 @@ final class FoodPage {
         if (page == null) return;
         if (page.startsWith("foodDetail/")) {
             FoodCatalog.Food food = catalog.exact(page.substring("foodDetail/".length()));
-            if (food != null) detail(food, detailCandidate, app.returnTo(MainActivity.Tab.FOOD, "food", this::show));
+            if (food != null) detail(food, detailCandidate, app.returnTo(LegacyActivity.Tab.FOOD, "food", this::show));
         } else if ("energy/resting".equals(page)) {
-            calculator.resting(app.returnTo(MainActivity.Tab.FOOD, "food", this::show));
+            calculator.resting(app.returnTo(LegacyActivity.Tab.FOOD, "food", this::show));
         } else if (page.startsWith("energy/")) {
             EnergyEstimate.Activity activity = EnergyEstimate.Activity.valueOf(page.substring("energy/".length()));
-            calculator.activity(activity, app.returnTo(MainActivity.Tab.FOOD, "food", this::show));
+            calculator.activity(activity, app.returnTo(LegacyActivity.Tab.FOOD, "food", this::show));
         }
     }
 
@@ -234,7 +234,7 @@ final class FoodPage {
                     app.hideKeyboard();
                     String id = "foodDetail/" + food.name();
                     app.resetSecondaryScroll(id);
-                    detail(food, candidate, app.returnTo(MainActivity.Tab.FOOD, "food", this::show));
+                    detail(food, candidate, app.returnTo(LegacyActivity.Tab.FOOD, "food", this::show));
                 });
     }
 
@@ -243,7 +243,7 @@ final class FoodPage {
             item(target, EnergyCalculator.RESTING_LABEL, "Mifflin–St Jeor", "kcal/天", 13, ui.kcalColor, null,
                     () -> {
                         app.resetSecondaryScroll("energy/resting");
-                        calculator.resting(app.returnTo(MainActivity.Tab.FOOD, "food", this::show));
+                        calculator.resting(app.returnTo(LegacyActivity.Tab.FOOD, "food", this::show));
                     });
         }
         for (EnergyEstimate.Activity activity : EnergyEstimate.Activity.values()) {
@@ -252,7 +252,7 @@ final class FoodPage {
             item(target, activity.label, strength ? "力量消耗估算" : "有氧消耗估算", "kcal", 13, ui.kcalColor, null,
                     () -> {
                         app.resetSecondaryScroll("energy/" + activity.name());
-                        calculator.activity(activity, app.returnTo(MainActivity.Tab.FOOD, "food", this::show));
+                        calculator.activity(activity, app.returnTo(LegacyActivity.Tab.FOOD, "food", this::show));
                     });
         }
     }
@@ -440,7 +440,7 @@ final class FoodPage {
         }, photo -> {
             visionBusy = false;
             if ("food".equals(app.page)) show();
-            if (app.tab == MainActivity.Tab.FOOD) confirmSend(photo);
+            if (app.tab == LegacyActivity.Tab.FOOD) confirmSend(photo);
             else photo.recycle();
         }, error -> {
             visionBusy = false;
@@ -470,7 +470,7 @@ final class FoodPage {
         if (config == null) {
             ui.note(content, "请先在设置中填写 HTTPS 服务地址、API 密钥和视觉模型。照片仅在此处预览。");
             builder.setTitle("尚未配置视觉服务").setPositiveButton("去设置", (dialog, which) -> {
-                app.switchTab(MainActivity.Tab.SETTINGS);
+                app.switchTab(LegacyActivity.Tab.SETTINGS);
                 app.settings.visionSettings();
             });
         } else {
@@ -526,7 +526,7 @@ final class FoodPage {
             candidate = null;
             String id = "foodDetail/" + exact.name();
             app.resetSecondaryScroll(id);
-            detail(exact, name, app.returnTo(MainActivity.Tab.FOOD, "food", this::show));
+            detail(exact, name, app.returnTo(LegacyActivity.Tab.FOOD, "food", this::show));
         } else {
             candidate = name;
             category = Category.FOOD;
