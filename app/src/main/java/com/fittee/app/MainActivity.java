@@ -50,8 +50,10 @@ public final class MainActivity extends NativeActivity {
     private boolean settingEditor, keyboardVisible;
     private long editorId;
     private String exportPath, cameraPath, drivePackage;
+    private String legacyActivity = "{}";
 
     @Override public void onCreate(Bundle state) {
+        legacyActivity = legacyState(state);
         super.onCreate(state);
         if (state != null) {
             exportPath = state.getString("exportPath");
@@ -127,6 +129,7 @@ public final class MainActivity extends NativeActivity {
                     == Configuration.UI_MODE_NIGHT_YES);
                 case "theme" -> getSharedPreferences("appearance", MODE_PRIVATE).getString("mode", "SYSTEM");
                 case "legacy-feedback" -> legacyFeedback();
+                case "legacy-activity" -> legacyActivity;
                 case "vault-load" -> PlatformVault.load(getNoBackupFilesDir());
                 case "vault-save" -> { PlatformVault.save(getNoBackupFilesDir(), first); yield "ok"; }
                 case "vault-clear" -> { PlatformVault.clear(getNoBackupFilesDir()); yield "ok"; }
@@ -219,6 +222,35 @@ public final class MainActivity extends NativeActivity {
         String id = prefs.getString("id", null);
         return new JSONObject().put("draft", prefs.getString("draft", ""))
             .put("id", id == null ? JSONObject.NULL : id).put("pending", prefs.getBoolean("pending", false)).toString();
+    }
+
+    private static String legacyState(Bundle state) {
+        if (state == null) return "{}";
+        try {
+            var result = new JSONObject();
+            for (String key : new String[]{"tab", "page", "date", "month", "exerciseFilter",
+                    "foodQuery", "foodGroup", "energyCategory", "trainingSession", "trainingDate",
+                    "trainingStart", "trainingEnd", "draftDate"}) {
+                if (state.containsKey(key)) result.put(key, state.getString(key));
+            }
+            result.put("trainingAnalysis", state.getBoolean("trainingAnalysis"));
+            JSONArray rows = new JSONArray();
+            String[] names = state.getStringArray("draftExercises");
+            if (names != null) for (String name : names) {
+                double[] weights = state.getDoubleArray("draftKg-" + name);
+                int[] reps = state.getIntArray("draftReps-" + name);
+                if (weights == null || reps == null || weights.length != reps.length || reps.length == 0) continue;
+                var sets = new JSONArray();
+                for (int i = 0; i < reps.length; i++) {
+                    sets.put(new JSONObject().put("kg", weights[i]).put("reps", reps[i]));
+                }
+                rows.put(new JSONObject().put("exercise", name).put("sets", sets));
+            }
+            if (rows.length() > 0) result.put("draftExercises", rows);
+            return result.toString();
+        } catch (Exception invalid) {
+            return "{}";
+        }
     }
 
     private String windowInsets() throws Exception {

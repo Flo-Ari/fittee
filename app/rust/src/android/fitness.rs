@@ -683,6 +683,7 @@ impl Fittee {
                     *entry = record;
                     Ok(())
                 }) {
+                    self.message = None;
                     self.dismiss();
                 }
                 return;
@@ -723,6 +724,7 @@ impl Fittee {
                     self.timing.end = end.format("%H:%M").to_string();
                     self.training.remove(&exercise);
                     self.attempts.remove(&exercise);
+                    self.message = None;
                     self.save_drafts();
                     self.dismiss();
                 }

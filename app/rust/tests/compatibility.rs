@@ -4,7 +4,7 @@ use chrono::NaiveDate;
 use fittee::{
     catalog,
     store::{Data, Store},
-    training::{Exercise, Part, Set},
+    training::{Exercise, Part, Record, Set},
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -179,4 +179,20 @@ fn catalog_search_keeps_portions_and_existing_estimators() {
         catalog::activity(70.0, 30.0, &catalog::ACTIVITIES[0].intensities[0]),
         Some(122.5)
     );
+}
+
+#[test]
+fn older_android_activity_drafts_are_imported_once() {
+    let mut data = Data::default();
+    let date = NaiveDate::from_ymd_opt(2026, 12, 29).unwrap();
+    let draft = vec![Record {
+        id: Uuid::nil(),
+        exercise: Exercise::Bench,
+        sets: vec![Set::Work { kg: 15.0, reps: 12 }],
+    }];
+    assert!(data.legacy_workout(date, draft.clone()).unwrap());
+    let id = data.sessions[0].exercises[0].id;
+    let mut reopened = Data::decode(&data.encode().unwrap()).unwrap();
+    assert!(!reopened.legacy_workout(date, draft).unwrap());
+    assert_eq!(reopened.sessions[0].exercises[0].id, id);
 }

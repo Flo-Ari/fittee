@@ -89,6 +89,45 @@ impl Default for Data {
 }
 
 impl Data {
+    pub fn legacy_workout(&mut self, date: NaiveDate, mut exercises: Vec<Record>) -> Result<bool> {
+        validate_date(date)?;
+        if exercises.is_empty() {
+            return Ok(false);
+        }
+        let signature = serde_json::to_vec(&(date, &exercises))?;
+        let id = Uuid::new_v5(&Uuid::NAMESPACE_OID, &signature);
+        if self.sessions.iter().any(|session| {
+            session.id == id
+                || (session.id.get_version_num() == 3
+                    && session.date == date
+                    && session.start.is_none()
+                    && session.end.is_none()
+                    && session.exercises.len() == exercises.len()
+                    && session
+                        .exercises
+                        .iter()
+                        .zip(&exercises)
+                        .all(|(old, draft)| {
+                            old.exercise == draft.exercise && old.sets == draft.sets
+                        }))
+        }) {
+            return Ok(false);
+        }
+        for (index, record) in exercises.iter_mut().enumerate() {
+            record.validate()?;
+            record.id = Uuid::new_v5(&id, &(index as u64).to_le_bytes());
+        }
+        self.sessions.push(Session {
+            id,
+            date,
+            saved_at: Local::now().timestamp_millis(),
+            start: None,
+            end: None,
+            exercises,
+        });
+        Ok(true)
+    }
+
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         if bytes.len() > MAX_BYTES {
             return Err(Error::Invalid("备份文件过大"));

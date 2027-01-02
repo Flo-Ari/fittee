@@ -278,6 +278,85 @@ struct WorkInProgress {
 }
 
 #[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct LegacyActivityState {
+    tab: String,
+    page: String,
+    date: Option<NaiveDate>,
+    month: String,
+    exercise_filter: String,
+    food_query: String,
+    food_group: String,
+    energy_category: String,
+    training_analysis: bool,
+    training_session: Option<Uuid>,
+    training_date: Option<NaiveDate>,
+    training_start: Option<chrono::NaiveTime>,
+    training_end: Option<chrono::NaiveTime>,
+    draft_date: Option<NaiveDate>,
+    draft_exercises: Vec<crate::training::Record>,
+}
+
+impl LegacyActivityState {
+    fn restore_view(&self, nav: &mut Navigation) {
+        nav.tab = match self.tab.as_str() {
+            "TRAINING" => Tab::Fitness,
+            "FOOD" => Tab::Energy,
+            "SETTINGS" => Tab::Settings,
+            _ => Tab::Calendar,
+        };
+        if let Some(date) = self.date {
+            nav.day = date;
+            nav.month = date;
+        }
+        if let Ok(month) = format!("{}-01", self.month).parse() {
+            nav.month = month;
+        }
+        if self.training_analysis {
+            nav.fitness = FitnessSection::Analysis;
+        }
+        if self.exercise_filter == "favorite" {
+            nav.exercise_filter = "收藏".into();
+        } else if let Ok(part) =
+            serde_json::from_value::<crate::training::Part>(json!(self.exercise_filter))
+        {
+            nav.exercise_filter = part.label().into();
+        }
+        nav.food_query = self.food_query.clone();
+        if !self.food_group.is_empty() {
+            nav.food_filter = self.food_group.clone();
+        } else if matches!(
+            self.energy_category.as_str(),
+            "RESTING" | "STRENGTH" | "CARDIO"
+        ) {
+            nav.food_filter = "计算工具".into();
+        }
+        if let Some(path) = self.page.strip_prefix("foodDetail/") {
+            nav.stacks[Tab::Energy as usize].push(Page::Food(path.to_owned()));
+        }
+        if let Some(id) = self
+            .page
+            .strip_prefix("session/")
+            .and_then(|id| Uuid::parse_str(id).ok())
+        {
+            nav.stacks[nav.tab as usize].push(Page::Session(id));
+        }
+    }
+
+    fn timing(&self) -> Timing {
+        match (self.training_date, self.training_start, self.training_end) {
+            (Some(date), Some(start), Some(end)) => Timing {
+                date: date.to_string(),
+                start: start.format("%H:%M").to_string(),
+                end: end.format("%H:%M").to_string(),
+                current: self.training_session,
+            },
+            _ => Timing::now(),
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
 struct Insets {
     top: f32,
     bottom: f32,
@@ -352,16 +431,31 @@ impl Fittee {
     fn new(platform: Platform, ctx: &egui::Context) -> Self {
         let root: PathBuf = platform.get("root").into();
         let cache: PathBuf = platform.get("cache").into();
+        let legacy_text = platform.get("legacy-activity");
+        let pending_legacy = root.join("legacy-activity.json");
+        let current_legacy =
+            serde_json::from_str::<LegacyActivityState>(&legacy_text).unwrap_or_default();
+        let mut legacy_error = None;
+        if !current_legacy.draft_exercises.is_empty()
+            && !pending_legacy.exists()
+            && let Err(error) = store::write(&pending_legacy, legacy_text.as_bytes())
+        {
+            legacy_error = Some(error.to_string());
+        }
         let nav = match store::read_json(&root.join("navigation.json"), 128 * 1024) {
             Ok(navigation) => navigation,
-            Err(_) => Navigation {
-                appearance: match platform.get("theme").as_str() {
-                    "DARK" => Appearance::Dark,
-                    "LIGHT" => Appearance::Light,
-                    _ => Appearance::System,
-                },
-                ..Navigation::default()
-            },
+            Err(_) => {
+                let mut nav = Navigation {
+                    appearance: match platform.get("theme").as_str() {
+                        "DARK" => Appearance::Dark,
+                        "LIGHT" => Appearance::Light,
+                        _ => Appearance::System,
+                    },
+                    ..Navigation::default()
+                };
+                current_legacy.restore_view(&mut nav);
+                nav
+            }
         };
         let feedback_file = root.join("feedback.json");
         let feedback = match store::read_json(&feedback_file, 128 * 1024) {
@@ -379,12 +473,34 @@ impl Fittee {
         let vision_problem = vision.is_err();
         let version_code = platform.get("version-code").parse().unwrap_or(0);
         let (tx, rx) = mpsc::channel();
-        let store = Store::open(root.clone());
+        let mut store = Store::open(root.clone());
+        if let Ok(active) = &mut store {
+            let pending = if pending_legacy.exists() {
+                store::read_json(&pending_legacy, store::MAX_BYTES)
+            } else {
+                Ok(serde_json::from_str::<LegacyActivityState>(&legacy_text).unwrap_or_default())
+            };
+            let migration = pending.and_then(|pending| match pending.draft_date {
+                Some(date) if !pending.draft_exercises.is_empty() => active.update(|data| {
+                    data.legacy_workout(date, pending.draft_exercises)?;
+                    Ok(())
+                }),
+                _ => Ok(()),
+            });
+            match migration {
+                Ok(()) => {
+                    drop(fs::remove_file(&pending_legacy));
+                }
+                Err(error) => {
+                    legacy_error = Some(error.to_string());
+                }
+            }
+        }
         let mut drafts: WorkInProgress =
             store::read_json(&root.join("training-drafts.json"), 256 * 1024).unwrap_or_else(|_| {
                 WorkInProgress {
                     training: HashMap::new(),
-                    timing: Timing::now(),
+                    timing: current_legacy.timing(),
                     attempts: HashMap::new(),
                 }
             });
@@ -423,7 +539,7 @@ impl Fittee {
             scroll_key: String::new(),
             scroll_request: None,
             dialog: None,
-            message: None,
+            message: legacy_error,
             editor: Editor::default(),
             training: drafts.training,
             attempts: drafts.attempts,
@@ -457,6 +573,11 @@ impl Fittee {
             tx,
             rx,
         };
+        if let Page::Food(name) = app.page()
+            && let Some(food) = app.foods.iter().find(|food| food.name == name)
+        {
+            app.grams = food.grams.to_string();
+        }
         app.style(ctx);
         app.check_updates(ctx);
         app
